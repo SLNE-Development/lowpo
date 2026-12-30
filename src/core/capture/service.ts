@@ -38,6 +38,11 @@ export interface SnapshotOptions {
   height: number;
   /** Default: material. */
   shading?: Shading;
+  /**
+   * Lights the materials like Unity's URP instead of a neutral studio (snapshots/unityLook.ts): `sun` = pitch and yaw of
+   * its directional light, `ground` = a grey floor that takes the shadow. The background is Unity's default sky.
+   */
+  unity?: { sun: readonly [number, number]; intensity: number; ground: boolean };
   /** Default: none. */
   culling?: Culling;
   /** Every edge of the polygons drawn over the surfaces. */

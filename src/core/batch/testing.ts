@@ -41,7 +41,8 @@ export function memoryBatch(initial: Readonly<Record<string, string | Uint8Array
         const data = read(path);
         return typeof data === 'string' ? new TextEncoder().encode(data) : data;
       },
-      async writeText(path, text) {
+      async writeText(path, text, { expected } = {}) {
+        if (expected !== undefined && (disk.get(path)?.modified ?? 0) !== expected) throw new Error(`Nothing was written: "${path}" changed on disk since it was read`);
         disk.set(path, { data: text, modified: clock++ });
       },
       async writeBytes(path, bytes) {
@@ -49,6 +50,10 @@ export function memoryBatch(initial: Readonly<Record<string, string | Uint8Array
       },
       async stat(path) {
         return disk.has(path) ? info(path) : null;
+      },
+      /** Folders are where files are. */
+      async folderExists(path) {
+        return [...disk.keys()].some((file) => file.startsWith(`${path.replace(/\/$/, '')}/`));
       },
     },
   };

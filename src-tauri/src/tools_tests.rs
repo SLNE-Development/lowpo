@@ -215,12 +215,14 @@ fn file_save_reports_the_rename_and_the_object_count() {
   // What the editor says about the save reaches the caller.
   let library = json!({ "written": [], "failed": [], "skipped": [{ "textureId": "t1", "location": "a:block/b", "reason": "newer" }] });
   let unsaved = json!([{ "textureId": "t1", "location": "a:block/b", "code": "differs" }]);
-  let marked = json!({ "ok": true, "unsavedChanges": true, "unsavedTextures": unsaved, "library": library });
+  let exports = json!([{ "path": "S:/game/chair.fbx", "error": "The folder does not exist" }]);
+  let marked = json!({ "ok": true, "unsavedChanges": true, "unsavedTextures": unsaved, "library": library, "exports": exports });
   let reported = Mock::with(move |command, _| (command == "document.mark_saved").then(|| Ok(marked.clone())));
   let output = call(&reported, "file_save", json!({ "path": same }));
   assert_eq!(output.value["unsavedChanges"], json!(true));
   assert_eq!(output.value["unsavedTextures"], unsaved);
   assert_eq!(output.value["library"], library);
+  assert_eq!(output.value["exports"], exports);
 
   // The description tells skipped library painting apart from changes made while saving: "save again" is only for the latter.
   let tool = native_tools().into_iter().find(|tool| tool.name == "file_save").unwrap();
@@ -280,8 +282,32 @@ fn file_export_returns_absolute_paths() {
 
   let run = |args: Value| error_of(&call(&mock, "file_export", args));
   assert!(run(json!({ "path": "chair.glb" })).contains("not an absolute path"));
-  assert!(run(json!({ "path": dir.path("chair.fbx") })).contains("Cannot export to .fbx"));
+  assert!(run(json!({ "path": dir.path("chair.blend") })).contains("Cannot export to .blend"));
   assert!(run(json!({ "path": glb, "selectionOnly": "yes" })).contains("\"selectionOnly\" must be true or false"));
+}
+
+#[test]
+fn file_export_writes_fbx_with_its_images() {
+  let dir = TempDir::new("file-export-fbx");
+  let mock = Mock::with(|command, _| {
+    (command == "export.file").then(|| {
+      Ok(json!({ "format": "fbx", "base64": "AQIDBA==", "files": [{ "name": "chair_wood.png", "base64": "AQI=" }] }))
+    })
+  });
+  let fbx = dir.path("chair.fbx");
+  let args = json!({ "path": fbx, "preset": "unity", "collision": "UCX_", "textures": "files" });
+  let output = call(&mock, "file_export", args);
+  assert!(!output.is_error, "{}", output.value);
+  assert_eq!(std::fs::read(&fbx).unwrap(), [1, 2, 3, 4]);
+  assert_eq!(std::fs::read(dir.path("chair_wood.png")).unwrap(), [1, 2]);
+  assert_eq!(output.value["files"].as_array().unwrap().len(), 2);
+  let expected = json!({
+    "format": "fbx", "selectionOnly": false, "name": "chair", "preset": "unity", "collision": "UCX_", "textures": "files"
+  });
+  assert_eq!(params_of(&mock, "export.file"), expected);
+
+  let run = |args: Value| error_of(&call(&mock, "file_export", args));
+  assert!(run(json!({ "path": fbx, "preset": "godot" })).contains("unity"));
 }
 
 #[test]
@@ -583,6 +609,25 @@ fn file_save_warns_when_the_editor_could_not_note_the_time() {
   assert_eq!(output.value["saved"], json!(true));
   assert!(output.value["warning"].as_str().unwrap().contains("overwrite: true"), "{}", output.value);
   assert_eq!(params_of(&mock, "files.saved"), json!({ "path": path, "id": "doc1" }));
+}
+
+#[test]
+fn every_call_carries_the_name_of_its_agent() {
+  let mock = Mock::new();
+  call(&mock, "scene_transform", json!({ "x": 1, "agent": "roofs" }));
+  // In a batch the name of the batch counts, unless a call has its own.
+  let commands = json!([{ "tool": "scene_transform" }, { "tool": "scene_transform", "params": { "agent": "walls" } }]);
+  let output = call(&mock, "batch", json!({ "agent": "roofs", "commands": commands }));
+  assert!(!output.is_error, "{}", output.value);
+  let agents: Vec<Value> = mock.calls_of("scene.transform").iter().map(|params| params["agent"].clone()).collect();
+  assert_eq!(agents, ["roofs", "roofs", "walls"]);
+  let message = error_of(&call(&mock, "scene_transform", json!({ "agent": 5 })));
+  assert!(message.contains("\"agent\" must be a name"), "{message}");
+
+  // The tools of the backend do not take it for an unknown parameter.
+  let dir = TempDir::new("save-agent");
+  let output = call(&mock, "file_save", json!({ "path": dir.path("Model.lowpo"), "agent": "roofs" }));
+  assert!(!output.is_error, "{}", output.value);
 }
 
 #[test]

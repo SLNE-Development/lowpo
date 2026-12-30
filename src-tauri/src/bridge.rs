@@ -50,6 +50,10 @@ pub trait Frontend: Sync {
   fn call(&self, command: &str, params: Value, timeout: Duration) -> impl Future<Output = Reply> + Send;
   /// Sends an event to the editor window without waiting (progress of long work for the activity list).
   fn notify(&self, _event: &str, _payload: Value) {}
+  /// Who works: the "agent" of the call, for file locks. None: nobody in particular.
+  fn agent(&self) -> Option<&str> {
+    None
+  }
 }
 
 /// A frontend command as exposed to MCP clients.

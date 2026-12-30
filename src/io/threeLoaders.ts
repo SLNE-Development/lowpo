@@ -1,12 +1,15 @@
 // STL and FBX import through three's loaders.
-import { Group, LoadingManager, Mesh } from 'three';
-import type { BufferGeometry, Color, Material as ThreeMaterial, Texture as ThreeTexture } from 'three';
+import { Group, Loader, LoadingManager, Mesh, Texture as ThreeTexture } from 'three';
+import type { BufferGeometry, Color, Material as ThreeMaterial, Object3D, SkinnedMesh } from 'three';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 import { defaultMaterial, withoutAlphaDefaults } from '../core/materials';
-import type { ImportedScene, Texture, TextureSlot } from '../core/types';
+import { textureSlots, type ImportHierarchy, type ImportedScene, type Texture, type TextureSlot } from '../core/types';
 import { FileError, toBase64 } from './bytes';
+import { readFbxNotes } from './fbxNotes';
+import { notedName, readsObjects, walkObjects } from './gltfHierarchy';
 import { imageSize, sniffImage } from './imageInfo';
+import { linearToSrgb } from './scene';
 import { convertTree } from './threeImport';
 
 // PLY has a parser of its own: three's loader cannot keep its polygons.
@@ -44,13 +47,23 @@ type FbxMaterial = ThreeMaterial & {
 
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 
+/** Stands in for the texture loader and loads nothing. */
+class NoImages extends Loader<ThreeTexture> {
+  override load(): ThreeTexture {
+    return new ThreeTexture();
+  }
+}
+const noImages = new NoImages();
+
 /**
  * FBX (binary or ASCII) through FBXLoader: meshes, hierarchy, materials converted from Phong/Lambert
  * (colour, emissive, roughness estimated from shininess) and textures embedded in the file. Textures that
  * are separate files are skipped. The loader rotates Z-up files to Y up; the file's unit (UnitScaleFactor,
- * centimetres per unit) is converted to meters here.
+ * centimetres per unit) is converted to meters here. Files that Lowpo wrote come back with their parents, empties
+ * and anchors (`hierarchy` as for glTF) and the exact values and all maps of their materials; `beside` reads the images
+ * next to such a file.
  */
-export async function readFbx(bytes: Uint8Array<ArrayBuffer>, name: string): Promise<ImportedScene> {
+export async function readFbx(bytes: Uint8Array<ArrayBuffer>, name: string, hierarchy: ImportHierarchy = 'auto', beside?: (name: string) => Promise<Uint8Array | null>): Promise<ImportedScene> {
   const warnings: string[] = [];
   const external = new Set<string>();
   const manager = new LoadingManager();
@@ -70,6 +83,10 @@ export async function readFbx(bytes: Uint8Array<ArrayBuffer>, name: string): Pro
     end(url);
     if (--pending === 0) idle?.();
   })(manager.itemEnd);
+
+  // Our own files say more than the loader reads (fbxNotes.ts), and their images are taken from there, without a DOM.
+  const notes = readFbxNotes(bytes);
+  if (notes) manager.addHandler(/^/, noImages);
 
   const root = new FBXLoader(manager).parse(bytes.buffer, '');
   // Wait for the embedded images, but not forever.
@@ -129,7 +146,40 @@ export async function readFbx(bytes: Uint8Array<ArrayBuffer>, name: string): Pro
   });
   const invisible: string[] = [];
   const alphaImages: string[] = [];
+  const notedImages = new Map<number, number | undefined>();
+  /** The image that a noted material names, once per image. */
+  const notedImage = async (id: unknown): Promise<number | undefined> => {
+    const image = typeof id === 'number' ? notes!.images.get(id) : undefined;
+    if (!image || typeof id !== 'number') return undefined;
+    if (notedImages.has(id)) return notedImages.get(id);
+    let index: number | undefined;
+    const data = image.bytes ?? (image.file && beside ? await beside(image.file) : null);
+    if (!data) external.add(image.file || image.name);
+    else {
+      const mimeType = sniffImage(data);
+      const size = imageSize(data);
+      if (mimeType && size) index = textures.push({ name: image.name, mimeType, data: toBase64(data), ...size }) - 1;
+      else warnings.push(`Skipped the embedded texture "${image.name}": only PNG, JPEG and WebP images can be imported`);
+    }
+    notedImages.set(id, index);
+    return index;
+  };
   for (const m of used) {
+    const note = notes?.materials.get(m.name);
+    // The stand-in for "no material".
+    if (note?.noMaterial === true) continue;
+    if (note) {
+      const { maps: noted, ...values } = note;
+      const maps: Partial<Record<TextureSlot, number>> = {};
+      for (const slot of textureSlots) {
+        const index = await notedImage((noted as Record<string, unknown> | undefined)?.[slot]);
+        if (index !== undefined) maps[slot] = index;
+      }
+      materialIndex.set(m, materials.length);
+      // `import.file` checks the values.
+      materials.push({ ...defaultMaterial, ...values, name: typeof values.name === 'string' && values.name !== '' ? values.name : m.name, maps });
+      continue;
+    }
     const materialName = m.name || `${name}_material${materials.length}`;
     // Only the opacity counts: FBXLoader also sets `transparent` for every transparency image. Exporters
     // write 0 where they mean nothing by it, so that would make the object vanish for no reason.
@@ -171,7 +221,34 @@ export async function readFbx(bytes: Uint8Array<ArrayBuffer>, name: string): Pro
     warnings.push(`Skipped ${external.size} texture(s) that are separate files, which a single-file import cannot read: ${[...external].slice(0, 5).join(', ')}`);
   }
 
-  const tree = convertTree(scene, { flipV: false, fallbackName: name, material: (m) => materialIndex.get(m) ?? null });
+  const options = { flipV: false, fallbackName: name, material: (m: ThreeMaterial) => materialIndex.get(m) ?? null };
+  const indexOf = (node: Object3D) => notes?.nodeOf.get((node as Object3D & { ID?: number }).ID ?? -1);
+  const nameOf = (node: Object3D) => {
+    const def = notes?.json.nodes[indexOf(node) ?? -1];
+    return notedName(def) || def?.name || node.name;
+  };
+  if (notes && notes.shapeValues.size > 0) {
+    root.traverse((node) => {
+      const values = notes.shapeValues.get((node as Object3D & { ID?: number }).ID ?? -1);
+      const influences = (node as Mesh).morphTargetInfluences;
+      if (values && influences) values.forEach((value, i) => (influences[i] = value));
+    });
+  }
+  if (notes?.colorAlpha) warnings.push('The alpha of the vertex colours in the FBX file was not imported');
+  if (notes?.linearColors) {
+    // The loader takes all vertex colours for sRGB.
+    const geometries = new Set<BufferGeometry>();
+    root.traverse((node) => (node as Mesh).isMesh && geometries.add((node as Mesh).geometry));
+    for (const { attributes } of geometries) if (attributes.color) attributes.color.array.set(Array.from(attributes.color.array, linearToSrgb));
+  }
+  // The loader hands back a single top node as the root; then it is a child of `scene`, which is no node of the file.
+  const tree = notes
+    ? convertTree(indexOf(root) === undefined ? root : scene, { ...options, name: nameOf }, readsObjects(notes.json, hierarchy) ? walkObjects(notes.json, indexOf) : undefined)
+    : convertTree(scene, options);
+  let skinned = false;
+  root.traverse((node) => (skinned ||= (node as SkinnedMesh).isSkinnedMesh === true));
+  if (notes ? notes.bones > 0 : skinned) warnings.push('The skeleton of the FBX file was not imported: its meshes are in their rest shape (glb and gltf files bring armatures and weights back)');
+  if (notes ? notes.clips > 0 : root.animations.some((clip) => clip.tracks.length > 0)) warnings.push('The animations of the FBX file were not imported');
   if (tree.dropped > 0) warnings.push(`Dropped ${tree.dropped} degenerate triangle(s)`);
   return { objects: tree.objects, groups: tree.groups, materials, textures, warnings };
 }

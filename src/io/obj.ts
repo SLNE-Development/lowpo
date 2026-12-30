@@ -1,10 +1,12 @@
 // Wavefront OBJ (+ MTL). Hand-written: polygons stay polygons and UVs stay per face corner, which
 // three's OBJ classes would turn into triangle soup.
+import { ANCHOR_META, anchorsOf } from '../core/anchors';
+import { parentOf } from '../core/hierarchy';
 import { defaultMaterial, materialAlpha } from '../core/materials';
 import { cornerNormals, needsCornerNormals, vertexNormals } from '../core/mesh/normals';
 import { faceNormal } from '../core/mesh/polymesh';
-import type { DocState, ExportResult, ImportedScene, Material, PolyMesh, Texture, TextureSlot } from '../core/types';
 import { libraryNames, parseMtl, type SideFile } from '../core/mtl';
+import type { DocState, ExportResult, ImportedScene, Material, PolyMesh, Texture, TextureSlot, Vec3 } from '../core/types';
 import { FileError, fromBase64 } from './bytes';
 import { imageSize, sniffImage } from './imageInfo';
 import type { ImageOps } from './imageOps';
@@ -28,19 +30,56 @@ const MAP_STATEMENTS: Record<TextureSlot, string> = {
   normal: 'map_Bump',
 };
 
+/** An anchor in world space, as it is noted in a comment: `# lowpo:anchor {"name":…,"object":…,"position":…,"rotation":…,"size":…}`. */
+export interface ObjAnchor {
+  name: string;
+  /** The object it belongs to. */
+  object?: string;
+  position: Vec3;
+  /** Euler XYZ in degrees. */
+  rotation: Vec3;
+  size: number;
+}
+
+/** The visible anchors of a document (limited to those with an id in `ids` or on such an object). */
+export function objAnchors(source: DocState, ids?: readonly string[]): ObjAnchor[] {
+  const only = ids ? new Set(ids) : null;
+  return anchorsOf(source).flatMap((anchor) => {
+    const parent = parentOf(source, anchor.id);
+    if (!anchor.visible || (only && !only.has(anchor.id) && !(parent && only.has(parent.id)))) return [];
+    const { position, rotation } = anchor.transform;
+    const rounded = (v: Vec3) => v.map((x) => Number(num(x))) as unknown as Vec3;
+    return [{ name: anchor.name, ...(parent ? { object: parent.name } : {}), position: rounded(position), rotation: rounded(rotation), size: anchor.empty!.size }];
+  });
+}
+
+/** An anchor comment read back, or null if it is not a usable one. */
+function readAnchor(text: string): ObjAnchor | null {
+  const isVec3 = (v: unknown): v is Vec3 => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
+  try {
+    const { name, object, position, rotation, size } = JSON.parse(text) as Record<string, unknown>;
+    if (typeof name !== 'string' || name === '' || !isVec3(position) || !isVec3(rotation)) return null;
+    return { name, ...(typeof object === 'string' ? { object } : {}), position, rotation, size: typeof size === 'number' && size > 0 && Number.isFinite(size) ? size : 0.1 };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Writes all items into one OBJ in world space (OBJ has no transforms). `name` is the file name without
- * extension; the material library and the texture images are named after it.
+ * extension; the material library and the texture images are named after it. Anchors have no counterpart; they are
+ * noted in comments.
  */
 export async function writeObj(
   state: DocState,
   items: readonly ExportItem[],
   name: string,
   ops: ImageOps,
+  anchors: readonly ObjAnchor[] = [],
 ): Promise<Required<Pick<ExportResult, 'text' | 'mtl' | 'mtlName' | 'files'>>> {
   const stem = sanitizeFileName(name, 'model');
   const mtlName = `${stem}.mtl`;
-  const out: string[] = ['# Lowpo OBJ export. Y up, meters.', `mtllib ${mtlName}`];
+  const out: string[] = ['# Lowpo OBJ export. Y up, meters.', `mtllib ${mtlName}`, ...anchors.map((anchor) => `# lowpo:anchor ${JSON.stringify(anchor)}`)];
 
   const materialNames = new Map<Material, string>();
   const noted = new Set<Material>();
@@ -212,6 +251,7 @@ export function parseObj(text: string, fallbackName: string, files: readonly Sid
   const parts = new Map<string, Part>();
   const realNames = new Map<string, string>();
   const noMaterial = new Set<string>();
+  const anchors: ObjAnchor[] = [];
   const warnings: string[] = [];
   let objectName = fallbackName;
   let materialName: string | null = null;
@@ -265,6 +305,11 @@ export function parseObj(text: string, fallbackName: string, files: readonly Sid
     }
     if (line.startsWith('# lowpo:no-material ')) {
       noMaterial.add(line.slice('# lowpo:no-material '.length).trim());
+      continue;
+    }
+    if (line.startsWith('# lowpo:anchor ')) {
+      const anchor = readAnchor(line.slice('# lowpo:anchor '.length));
+      if (anchor) anchors.push(anchor);
       continue;
     }
     if (line === '' || line[0] === '#') continue;
@@ -399,6 +444,22 @@ export function parseObj(text: string, fallbackName: string, files: readonly Sid
       smooth: p.smooth,
       material,
       group: null,
+    });
+  }
+  for (const { name, object, position, rotation, size } of anchors) {
+    // Without its object (renamed, or left out by another application) it is an anchor of its own.
+    const index = object === undefined ? -1 : scene.objects.findIndex((o) => !o.empty && o.name === oneLine(object));
+    if (index >= 0) scene.objects[index].key ??= `object${index}`;
+    scene.objects.push({
+      name,
+      mesh: { positions: [], faces: [] },
+      transform: { position, rotation, scale: [1, 1, 1] },
+      smooth: false,
+      material: null,
+      group: null,
+      empty: { display: 'axes', size },
+      meta: { [ANCHOR_META]: true },
+      ...(index >= 0 ? { parentKey: scene.objects[index].key } : {}),
     });
   }
   return scene;

@@ -28,6 +28,9 @@ export function planeBasis(n: readonly number[]): { u: Vec3; w: Vec3 } {
   return { u, w: [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]] };
 }
 
+/** The normal, or a slanted view from above for a face without area, which has none. */
+const facing = (n: readonly number[]): readonly number[] => (Math.hypot(n[0], n[1], n[2]) > 0.5 ? n : [0.5, Math.SQRT1_2, 0.5]);
+
 export interface View {
   /** Share of the directions in front of the face that lead into the open (0..1). */
   open: number;
@@ -73,7 +76,8 @@ export class Visibility {
   reach = 0;
 
   /** The view onto a point on a face with normal `n`, from `offset` metres in front of it. */
-  view(x: number, y: number, z: number, n: readonly number[], offset: number): View {
+  view(x: number, y: number, z: number, normal: readonly number[], offset: number): View {
+    const n = facing(normal);
     const { u, w } = planeBasis(n);
     const { rays } = this;
     const count = rays.length / 3;
@@ -119,7 +123,7 @@ const FOV = 40;
 
 /** A camera that shows a place of the given radius (metres) from the open side. */
 export function cameraFor(center: readonly number[], radius: number, view: View, normal: readonly number[]): { position: Vec3; target: Vec3; fov: number } {
-  const direction = view.open > 0 ? view.direction : normal;
+  const direction = view.open > 0 ? view.direction : facing(normal);
   const wanted = (Math.max(radius, 0.08) * 1.6) / Math.tan((FOV * Math.PI) / 360);
   // In a room the camera stays in front of the opposite wall.
   const distance = view.open > 0 && view.distance < 1000 ? Math.min(wanted, view.distance * 0.92) : wanted;

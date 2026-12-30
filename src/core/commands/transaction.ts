@@ -3,7 +3,7 @@ import { pushHistory } from '../historyMemory';
 import { revertedDoc } from '../savedState';
 import { DEFAULT_DOC_NAME, activeDoc, addDoc, createDoc, withDoc } from '../state';
 import type { AppState, Doc } from '../types';
-import { defineCommand } from './registry';
+import { agentStep, defineCommand } from './registry';
 
 /**
  * Undo brackets for `batch { transaction: true }`: begin remembers every open document as it is, commit folds
@@ -224,7 +224,7 @@ export const transactionCommands = [
           next = withDoc(next, {
             ...current,
             ...pushHistory(before, current.state, app.preferences.undoSteps),
-            step: { command: 'history.commit_transaction', detail: p.label, time: Date.now() },
+            step: { command: 'history.commit_transaction', detail: p.label, time: Date.now(), ...agentStep(ctx) },
           });
         }
         return next;

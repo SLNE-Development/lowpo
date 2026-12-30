@@ -6,7 +6,8 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 
 use crate::batch;
-use crate::bridge::{CALL_TIMEOUT, Frontend, NO_ANSWER};
+use crate::bridge::{CALL_TIMEOUT, Frontend, NO_ANSWER, Reply};
+use crate::file_locks;
 use crate::files;
 use crate::workspace_tools;
 
@@ -34,8 +35,12 @@ impl ToolOutput {
 }
 
 const EXPORT_FORMATS: &str = ".glb (binary glTF, one self-contained file), .gltf (glTF JSON, everything embedded), \
-  .obj (Wavefront OBJ with .mtl and texture images next to it), .stl, .ply, .usdz and .json (a Minecraft Java \
+  .fbx (binary FBX for Unity and other engines), .obj (Wavefront OBJ with .mtl and texture images next to it), .stl, .ply, .usdz and .json (a Minecraft Java \
   block/item model, from Minecraft Java documents only)";
+/// Options of `export.file` (src/core/exportDocument.ts).
+const EXPORT_PRESETS: [&str; 1] = ["unity"];
+const COLLISION_STYLES: [&str; 2] = ["_COL", "UCX_"];
+const TEXTURE_PLACES: [&str; 2] = ["embed", "files"];
 const IMPORT_FORMATS: &str =
   ".glb, .gltf, .obj, .stl, .ply and .fbx (3D models), or .png, .jpg and .webp (an image as a texture)";
 const PLACE_FORMATS: &str = ".lowpo (a Lowpo project), .glb, .gltf, .obj, .stl, .ply and .fbx";
@@ -78,6 +83,8 @@ pub fn native_tools() -> Vec<NativeTool> {
         use library_save_texture for it, that would write the image into the project instead of the library file. \
         library { written, failed, skipped } lists the linked textures \
         written to their texture library files; skipped ones were not written because that file has newer pixels. \
+        exports lists the model files the document writes on save (see export_on_save); an entry with error was not \
+        written, the project itself is saved all the same. \
         Other open tabs of the written file are detached from it, keeping their content as unsaved \
         (listed in detached), and the user is told. \
         Refused while git_pull or git_switch_branch is rewriting the project the file is in. Also refused when \
@@ -144,7 +151,8 @@ pub fn native_tools() -> Vec<NativeTool> {
         The file extension chooses the format: .glb (binary glTF 2.0, one self-contained file with materials, \
         textures, UVs, the groups and the parents of objects as a node hierarchy, and empties as nodes - usually what \
         you want), .gltf (the same as JSON text with everything \
-        embedded as base64), .obj (Wavefront OBJ: polygons stay polygons; the material library <name>.mtl and the \
+        embedded as base64), .fbx (binary FBX 7.4, Y up, 1 unit = 1 m: the same nodes, parents, empties, skins and clips as \
+        .glb, with polygons and several materials per mesh; what Unity imports without a package), .obj (Wavefront OBJ: polygons stay polygons; the material library <name>.mtl and the \
         texture images <name>_<texture>.png are written into the same folder, for transparent materials also \
         greyscale alpha images <name>_<texture>_alpha.png), .stl (binary, triangles only, for 3D \
         printing), .ply (binary, triangles with normals and UVs), .usdz (USD archive for AR viewers) or .json (a \
@@ -157,7 +165,9 @@ pub fn native_tools() -> Vec<NativeTool> {
         .gltf: bone nodes in their pose, bound meshes in their rest shape with JOINTS_0 / WEIGHTS_0 and inverse \
         bind matrices, bone keys as channels on the bone nodes; a clip with rootMotion remove takes the horizontal \
         movement of the root bone or root object out and notes it in the animation's extras. .obj, .stl, .ply and \
-        .usdz contain the posed mesh. Missing parent \
+        .usdz contain the posed mesh. preset unity names LODs <name>_LOD0, _LOD1, ... and collision meshes \
+        <name>_COL in the file (hidden ones are exported too; renamed and shown in the result list them), writes the \
+        textures of an .fbx next to it and warns about what Unity shows differently. Missing parent \
         folders are created; existing files are overwritten. Returns { exported, path, format, bytes, files, \
         selectionOnly } and, if something could not be written (camera keys, animation of single instances, \
         visibility keys of empties, an animation in which nothing visible moves, any animation in .obj, .stl, \
@@ -174,7 +184,7 @@ pub fn native_tools() -> Vec<NativeTool> {
         "properties": {
           "path": {
             "type": "string",
-            "description": "Absolute path of the exported file, ending in .glb, .gltf, .obj, .stl, .ply, .usdz or .json (Minecraft Java model)."
+            "description": "Absolute path of the exported file, ending in .glb, .gltf, .fbx, .obj, .stl, .ply, .usdz or .json (Minecraft Java model)."
           },
           "selectionOnly": {
             "type": "boolean",
@@ -190,12 +200,27 @@ pub fn native_tools() -> Vec<NativeTool> {
           "animations": {
             "type": "boolean",
             "default": true,
-            "description": "Only for .glb and .gltf: write the keyframe animation as glTF animations, one per clip. false = the static pose only."
+            "description": "Only for .glb, .gltf and .fbx: write the keyframe animation, one animation per clip. false = the static pose only."
           },
           "clips": {
             "type": "array",
             "items": { "type": "string" },
-            "description": "Only for .glb and .gltf: which animation clips to write, by id or name (clip_list), e.g. [\"Walk\", \"Run\"]; at least one. Default: all clips, in their order. Ignored when animations is false."
+            "description": "Only for .glb, .gltf and .fbx: which animation clips to write, by id or name (clip_list), e.g. [\"Walk\", \"Run\"]; at least one. Default: all clips, in their order. Ignored when animations is false."
+          },
+          "preset": {
+            "type": "string",
+            "enum": EXPORT_PRESETS,
+            "description": "unity: names, collision meshes and textures as Unity's model importer wants them."
+          },
+          "collision": {
+            "type": "string",
+            "enum": COLLISION_STYLES,
+            "description": "With preset unity: how collision meshes are named, _COL (default) as a suffix or UCX_ as a prefix."
+          },
+          "textures": {
+            "type": "string",
+            "enum": TEXTURE_PLACES,
+            "description": "Only for .fbx: embed = images inside the file (default), files = image files next to it (default with preset unity)."
           },
           "documentId": document_id_schema()
         },
@@ -477,6 +502,11 @@ pub fn native_tools() -> Vec<NativeTool> {
     },
   ];
   tools.extend(workspace_tools::tools());
+  for tool in &mut tools {
+    if let Some(Value::Object(properties)) = tool.input_schema.get_mut("properties") {
+      properties.insert(AGENT_FIELD.into(), json!({ "type": "string" }));
+    }
+  }
   tools
 }
 
@@ -487,7 +517,11 @@ pub async fn call<F: Frontend>(frontend: &F, tool: &str, mut args: Value) -> Too
     map.remove(batch::TRANSACTION_FIELD);
   }
   if tool == "batch" {
-    return batch::run(frontend, args).await;
+    let agent = match take_agent(&mut args) {
+      Ok(agent) => agent,
+      Err(message) => return ToolOutput::error(message),
+    };
+    return batch::run(&ForAgent { inner: frontend, agent }, args).await;
   }
   match call_single(frontend, tool, args).await {
     Ok(value) => ToolOutput { value, is_error: false, images: Vec::new() },
@@ -495,10 +529,57 @@ pub async fn call<F: Frontend>(frontend: &F, tool: &str, mut args: Value) -> Too
   }
 }
 
+/// Every tool takes an "agent": the name of who works, for file locks and undo per agent.
+const AGENT_FIELD: &str = "agent";
+
+/// Takes the agent out of the arguments, so that no tool has to know about it.
+pub fn take_agent(args: &mut Value) -> Result<Option<String>, String> {
+  match args.as_object_mut().and_then(|map| map.remove(AGENT_FIELD)) {
+    None | Some(Value::Null) => Ok(None),
+    Some(Value::String(name)) if !name.trim().is_empty() && name.chars().count() <= 100 => Ok(Some(name.trim().to_string())),
+    Some(_) => Err("\"agent\" must be a name of 1 to 100 characters".into()),
+  }
+}
+
+/// The editor as seen by the calls of one agent: every command it forwards carries the name.
+pub struct ForAgent<'a, F> {
+  pub inner: &'a F,
+  /// None: that of `inner`, if any.
+  pub agent: Option<String>,
+}
+
+impl<F: Frontend> Frontend for ForAgent<'_, F> {
+  fn command_id(&self, tool: &str) -> Option<String> {
+    self.inner.command_id(tool)
+  }
+
+  fn is_ready(&self) -> bool {
+    self.inner.is_ready()
+  }
+
+  fn call(&self, command: &str, mut params: Value, timeout: Duration) -> impl Future<Output = Reply> + Send {
+    if let (Some(agent), Value::Object(map)) = (&self.agent, &mut params) {
+      // One that is there comes from a call in a batch that names its own agent.
+      map.entry(AGENT_FIELD).or_insert_with(|| json!(agent));
+    }
+    self.inner.call(command, params, timeout)
+  }
+
+  fn notify(&self, event: &str, payload: Value) {
+    self.inner.notify(event, payload);
+  }
+
+  fn agent(&self) -> Option<&str> {
+    self.agent.as_deref().or_else(|| self.inner.agent())
+  }
+}
+
 pub const NESTED_BATCH: &str = "batch cannot be nested inside batch";
 
 /// Runs any tool except `batch`.
-pub async fn call_single<F: Frontend>(frontend: &F, tool: &str, args: Value) -> Result<Value, String> {
+pub async fn call_single<F: Frontend>(frontend: &F, tool: &str, mut args: Value) -> Result<Value, String> {
+  let agent = take_agent(&mut args)?.or_else(|| frontend.agent().map(str::to_string));
+  let frontend = &ForAgent { inner: frontend, agent };
   match tool {
     "file_save" => file_save(frontend, &args).await,
     "file_open" => file_open(frontend, &args).await,
@@ -533,6 +614,11 @@ pub fn unknown_tool<F: Frontend>(frontend: &F, tool: &str) -> String {
 /// Checks the arguments of a native tool as far as that is possible without touching the disk or the
 /// editor (used by `batch { validateOnly }`). Tools that are not native pass.
 pub fn check_native(tool: &str, args: &Value) -> Result<(), String> {
+  let mut own = None;
+  if args.get(AGENT_FIELD).is_some() {
+    take_agent(own.insert(args.clone()))?;
+  }
+  let args = own.as_ref().unwrap_or(args);
   match tool {
     "file_save" => SaveArgs::parse(args).map(drop),
     "file_open" => OpenArgs::parse(args).map(drop),
@@ -751,6 +837,8 @@ struct ExportArgs<'a> {
   selection_only: bool,
   animations: Option<bool>,
   clips: Option<Vec<String>>,
+  /// `preset`, `collision` and `textures` as given.
+  choices: Vec<(&'static str, &'a str)>,
   check: Option<&'a str>,
   document_id: Option<&'a str>,
 }
@@ -768,7 +856,8 @@ fn opt_check(map: &Map<String, Value>) -> Result<Option<&str>, String> {
 
 impl<'a> ExportArgs<'a> {
   fn parse(args: &'a Value) -> Result<Self, String> {
-    let map = object(args, "file_export", &["path", "selectionOnly", "animations", "clips", "check", "documentId"])?;
+    let known = ["path", "selectionOnly", "animations", "clips", "preset", "collision", "textures", "check", "documentId"];
+    let map = object(args, "file_export", &known)?;
     let path = req_str(map, "path")?;
     require_absolute(path)?;
     let format = files::extension(path);
@@ -778,12 +867,23 @@ impl<'a> ExportArgs<'a> {
     if !files::EXPORT_EXTENSIONS.contains(&format.as_str()) {
       return Err(format!("Cannot export to .{format}. Supported export formats: {EXPORT_FORMATS}."));
     }
+    let mut choices = Vec::new();
+    let lists: [(&'static str, &[&str]); 3] =
+      [("preset", &EXPORT_PRESETS), ("collision", &COLLISION_STYLES), ("textures", &TEXTURE_PLACES)];
+    for (key, allowed) in lists {
+      match map.get(key) {
+        None | Some(Value::Null) => {}
+        Some(Value::String(value)) if allowed.contains(&value.as_str()) => choices.push((key, value.as_str())),
+        Some(_) => return Err(format!("\"{key}\" must be \"{}\"", allowed.join("\" or \""))),
+      }
+    }
     Ok(Self {
       path,
       format,
       selection_only: opt_bool(map, "selectionOnly")?.unwrap_or(false),
       animations: opt_bool(map, "animations")?,
       clips: opt_str_list(map, "clips")?,
+      choices,
       check: opt_check(map)?,
       document_id: opt_str(map, "documentId")?,
     })
@@ -1011,11 +1111,12 @@ pub(crate) async fn file_save<F: Frontend>(frontend: &F, args: &Value) -> Result
   if let Some(revision) = doc.get("revision") {
     mark.insert("revision".into(), revision.clone());
   }
-  let marked = frontend.call("document.mark_saved", Value::Object(mark), CALL_TIMEOUT).await?;
+  // It also writes the model files of export_on_save.
+  let marked = frontend.call("document.mark_saved", Value::Object(mark), FILE_TIMEOUT).await?;
 
   let mut result = json!({ "saved": true, "path": path, "name": name, "bytes": bytes.len() });
-  // What the editor says about the save: still unsaved changes, texture library files.
-  for key in ["unsavedChanges", "unsavedTextures", "library"] {
+  // What the editor says about the save: still unsaved changes, texture library files, model files.
+  for key in ["unsavedChanges", "unsavedTextures", "library", "exports"] {
     if let Some(value) = marked.get(key) {
       result[key] = value.clone();
     }
@@ -1055,8 +1156,10 @@ pub(crate) async fn file_save<F: Frontend>(frontend: &F, args: &Value) -> Result
 
 const EDITOR_BUSY: &str = "the editor did not respond in time. Try again in a moment.";
 
-/// Refused by the editor while a pull or branch switch is rewriting the project `path` is in.
+/// Refused while another agent has locked `path`, and by the editor while a pull or branch switch is rewriting the
+/// project it is in.
 async fn before_write<F: Frontend>(frontend: &F, path: &str) -> Result<(), String> {
+  file_locks::check(path, frontend.agent())?;
   let reply = frontend.call("projects.before_write", json!({ "paths": [path] }), CALL_TIMEOUT).await;
   reply.map(drop).map_err(|e| if e.contains(NO_ANSWER) { format!("Nothing was written: {EDITOR_BUSY}") } else { e })
 }
@@ -1150,7 +1253,9 @@ async fn finish_open<F: Frontend>(frontend: &F, path: &str, locked: Option<bool>
 }
 
 async fn file_export<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, String> {
-  let ExportArgs { path, format, selection_only, animations, clips, check, document_id } = ExportArgs::parse(args)?;
+  let ExportArgs { path, format, selection_only, animations, clips, choices, check, document_id } =
+    ExportArgs::parse(args)?;
+  file_locks::check(path, frontend.agent())?;
 
   // A Minecraft model may be open as a document. Which one is exported is fixed now: the visible tab may change.
   let active = match document_id {
@@ -1165,6 +1270,9 @@ async fn file_export<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, S
   if let Some(clips) = clips {
     params["clips"] = json!(clips);
   }
+  for (key, value) in choices {
+    params[key] = json!(value);
+  }
   if let Some(check) = check {
     params["check"] = json!(check);
   }
@@ -1174,13 +1282,16 @@ async fn file_export<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, S
   }
 
   let mut written = vec![path.to_string()];
+  let side_files: Vec<files::SideFile> = match exported.get("files") {
+    Some(list) => serde_json::from_value(list.clone())
+      .map_err(|e| format!("The editor returned invalid side files from export.file: {e}"))?,
+    None => Vec::new(),
+  };
+  // The side files are next to the main file; every file is reported with its full path.
+  let folder = Path::new(path).parent().unwrap_or(Path::new(""));
+  let beside = |name: &String| folder.join(name).to_string_lossy().into_owned();
   let bytes = if format == "obj" {
     let text = field(&exported, "text", "export.file")?;
-    let side_files: Vec<files::SideFile> = match exported.get("files") {
-      Some(list) => serde_json::from_value(list.clone())
-        .map_err(|e| format!("The editor returned invalid side files from export.file: {e}"))?,
-      None => Vec::new(),
-    };
     let names = files::write_obj_bundle(
       path,
       text,
@@ -1189,16 +1300,14 @@ async fn file_export<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, S
       &side_files,
     )
     .await?;
-    // The side files are next to the .obj; report every file with its full path.
-    let folder = Path::new(path).parent().unwrap_or(Path::new(""));
-    written.extend(names.iter().skip(1).map(|name| folder.join(name).to_string_lossy().into_owned()));
+    written.extend(names.iter().skip(1).map(beside));
     text.len()
   } else if let Some(text) = exported.get("text").and_then(Value::as_str) {
     files::write_bytes(path, text.as_bytes()).await?;
     text.len()
   } else {
     let bytes = files::decode_base64(field(&exported, "base64", "export.file")?)?;
-    files::write_bytes(path, &bytes).await?;
+    written.extend(files::write_with_images(path, &bytes, &side_files).await?.iter().map(beside));
     bytes.len()
   };
 
@@ -1210,9 +1319,11 @@ async fn file_export<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, S
     "files": written,
     "selectionOnly": selection_only
   });
-  // What the file could not hold (e.g. an animation in a format that has none).
-  if let Some(warnings) = exported.get("warnings").filter(|list| list.as_array().is_some_and(|items| !items.is_empty())) {
-    result["warnings"] = warnings.clone();
+  // What the file could not hold (e.g. an animation in a format that has none), and what a preset changed for it.
+  for key in ["warnings", "renamed", "shown"] {
+    if let Some(list) = exported.get(key).filter(|list| list.as_array().is_some_and(|items| !items.is_empty())) {
+      result[key] = list.clone();
+    }
   }
   // What the check of the model found.
   if let Some(check) = exported.get("check").filter(|found| found.is_object()) {
@@ -1404,6 +1515,9 @@ impl<'a> RenderArgs<'a> {
 
 async fn render_image<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, String> {
   let RenderArgs { path, return_image, params, timeout } = RenderArgs::parse(args)?;
+  if let Some(path) = path {
+    file_locks::check(path, frontend.agent())?;
+  }
   let mut rendered = frontend.call("render.image", params, timeout).await?;
   let mut result = json!({ "rendered": true });
   if let Some(path) = path {

@@ -42,8 +42,18 @@ export function readSideFiles(files: BatchFileService, path: string, obj: string
   });
 }
 
+/** Reads the images that an .fbx names: only from its folder and the folders below it. */
+function besideReader(files: BatchFileService, path: string) {
+  return async (name: string): Promise<Uint8Array | null> => {
+    const given = name.replace(/\\/g, '/');
+    const inside = /^([A-Za-z]:|\/)/.test(given) || given.split('/').includes('..') ? given.replace(/^.*\//, '') : given;
+    const file = folderOf(path) + inside;
+    return /\.(png|jpe?g|webp)$/i.test(inside) && (await files.stat(file)) ? files.readBytes(file) : null;
+  };
+}
+
 /**
- * Reads a model file into a document state. Rejects with a clear English message. `materials`: what a mesh with several
+ * Reads a model file into a document state, with the .mtl and the images next to it. Rejects with a clear English message. `materials`: what a mesh with several
  * materials becomes, an object per material (default) or one object with materials per face.
  */
 export async function loadModel(services: Services, path: string, materials?: ImportMaterials): Promise<{ name: string; state: DocState; warnings: string[] }> {
@@ -57,7 +67,7 @@ export async function loadModel(services: Services, path: string, materials?: Im
     const text = await files.readText(path);
     content = { text, files: await readSideFiles(files, path, text) };
   } else content = { base64: bytesToBase64(await files.readBytes(path)) };
-  const scene = await services.importer.import({ format: format as Exclude<ImportFormat, 'lowpo'>, name, ...content, ...(materials ? { materials } : {}) });
+  const scene = await services.importer.import({ format: format as Exclude<ImportFormat, 'lowpo'>, name, ...content, ...(format === 'fbx' ? { beside: besideReader(files, path) } : {}), ...(materials ? { materials } : {}) });
   const { state } = addImported(emptyDocState, scene, name, { reuseMaterials: true });
   return { name, state: { ...state, selection: [], activeId: null }, warnings: scene.warnings };
 }

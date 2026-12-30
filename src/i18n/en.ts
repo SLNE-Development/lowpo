@@ -986,6 +986,9 @@ export const en: Dictionary = {
     changedOnDiskTitle: 'File changed on disk',
     changedOnDiskText: (name) =>
       `The file of “${name}” was changed since you opened or last saved it (for example by a pull, another program or another Lowpo window). Saving now replaces that newer version.`,
+    fileLockedTitle: 'File is locked',
+    fileLockedText: (name, agent) =>
+      `The agent “${agent}” is working on the file of “${name}” and has locked it. Saving now may undo its work.`,
     overwrite: 'Overwrite',
     saveAsOther: 'Save As…',
   },
@@ -1032,12 +1035,22 @@ export const en: Dictionary = {
     unsupported: (name: string) => `“${name}” is not in a supported file format.`,
     import: 'Import…',
     exportAs: (format: string) => `Export as ${format}`,
-    formats: { glb: 'glTF Binary', gltf: 'glTF', obj: 'Wavefront OBJ', stl: 'STL', ply: 'PLY', usdz: 'USDZ', json: 'Minecraft Java Model' },
-    menu: { obj: 'OBJ (Wavefront)', stl: 'STL (3D Printing)', ply: 'PLY', usdz: 'USDZ (AR)', json: 'Minecraft Java Model (.json)' },
+    formats: { glb: 'glTF Binary', gltf: 'glTF', fbx: 'FBX', obj: 'Wavefront OBJ', stl: 'STL', ply: 'PLY', usdz: 'USDZ', json: 'Minecraft Java Model' },
+    menu: { fbx: 'FBX', obj: 'OBJ (Wavefront)', stl: 'STL (3D Printing)', ply: 'PLY', usdz: 'USDZ (AR)', json: 'Minecraft Java Model (.json)' },
     written: (format: string) => `${format} file written`,
     imported: 'Imported',
     importedObjects: (n: number) => `${num(n)} ${n === 1 ? 'object' : 'objects'} added`,
     importNotes: (n: number) => (n === 1 ? 'Import note' : `${num(n)} import notes`),
+    exportOnSave: 'Export as FBX for Unity on Save…',
+    stopExportOnSave: 'Stop Exporting on Save',
+    exportOnSaveSet: (name: string) => `Every save also writes ${name}.`,
+    exportOnSaveOff: 'Saving no longer exports',
+    exportedOnSave: 'Exported on save',
+    exportOnSaveFailed: 'Saved, but not exported',
+    modelOpened: (name: string) => `${name} opened`,
+    savingWrites: (name: string) => `Saving also writes ${name}.`,
+    foreignFbx: 'The FBX file comes from another program.',
+    savingKeeps: (name: string) => `Saving does not replace ${name}, because something could get lost:`,
   },
 
   knife: {
@@ -1124,6 +1137,7 @@ export const en: Dictionary = {
 
   render: {
     open: 'Render…',
+    unityPreview: 'Preview as in Unity (URP)',
     title: 'Render',
     sections: { light: 'Lighting', backdrop: 'Background and ground', camera: 'Camera', output: 'Output' },
     environment: 'Environment',

@@ -27,9 +27,10 @@ export function createBatchService(): BatchService | null {
       list: (patterns, extensions) => invoke<BatchFile[]>('batch_list_files', { patterns, extensions }),
       readText: (path) => invoke<string>('batch_read_text', { path }),
       readBytes,
-      writeText: (path, contents) => invoke<void>('batch_write_text', { path, contents }),
-      writeBytes: (path, bytes) => invoke<void>('batch_write_bytes', { path, base64: toBase64(bytes) }),
+      writeText: (path, contents, { agent, expected } = {}) => invoke<void>('batch_write_text', { path, contents, agent, expected }),
+      writeBytes: (path, bytes, { agent } = {}) => invoke<void>('batch_write_bytes', { path, base64: toBase64(bytes), agent }),
       stat,
+      folderExists: (path) => invoke<boolean>('batch_folder_exists', { path }),
     },
   };
 }

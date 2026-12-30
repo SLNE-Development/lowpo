@@ -16,6 +16,7 @@ import { cameraBasis } from '../core/screenshotViews';
 import type { DocState, Vec3 } from '../core/types';
 import { drawDimensions, drawLegend } from './overlay';
 import { buildPickScene, buildScene, Disposables } from './scene';
+import { applyUnityLook, withGround } from './unityLook';
 
 const BACKGROUND = '#a9b0b4';
 const MAX_SIZE = 4096;
@@ -117,7 +118,7 @@ async function render(state: DocState, views: readonly SnapshotView[], options: 
 
   const model = options.frame ?? soup.bounds ?? { min: [-1, -1, -1] as Vec3, max: [1, 1, 1] as Vec3 };
   const figure = options.figure ? figurePlace(soup.bounds ?? model) : null;
-  const everything = unionBounds([soup.bounds, figure?.bounds ?? null]) ?? model;
+  const everything = unionBounds([soup.bounds, figure?.bounds ?? null, options.unity?.ground ? withGround(soup.bounds ?? model) : null]) ?? model;
   let frame = figure && !options.frame ? unionBounds([model, figure.bounds])! : model;
   if (options.dimensions) {
     // Room for the lines beside the model.
@@ -136,16 +137,20 @@ async function render(state: DocState, views: readonly SnapshotView[], options: 
 
   const bin = new Disposables();
   const pictures: SnapshotPicture[] = [];
+  let unity: ReturnType<typeof applyUnityLook> | null = null;
   try {
     const { scene, failedTextures } = await buildScene({ soup, options, heatmap, cap, figure: figure?.position ?? null }, bin);
     if (failedTextures.length) warnings.push(`Textures that could not be decoded: ${failedTextures.slice(0, 5).join(', ')}${failedTextures.length > 5 ? `, + ${failedTextures.length - 5} more` : ''}`);
     const r = acquire();
-    scene.background = new Color(options.background ?? BACKGROUND);
-    scene.environment = r.surroundings();
-    scene.environmentIntensity = 0.5;
     // The main light comes over the photographer's left shoulder, so no view looks at an unlit side.
     const sun = new DirectionalLight('#ffffff', 1.35);
-    scene.add(new AmbientLight('#ffffff', 0.25), sun, sun.target);
+    if (options.unity) unity = applyUnityLook(r.gl, scene, soup.bounds ?? model, options.unity, options.background, bin);
+    else {
+      scene.background = new Color(options.background ?? BACKGROUND);
+      scene.environment = r.surroundings();
+      scene.environmentIntensity = 0.5;
+      scene.add(new AmbientLight('#ffffff', 0.25), sun, sun.target);
+    }
     r.gl.setSize(width, height, false);
     const sheet = document.createElement('canvas');
     sheet.width = width;
@@ -159,6 +164,7 @@ async function render(state: DocState, views: readonly SnapshotView[], options: 
       place(camera, view, width / height, planes.near, planes.far);
       sun.position.set(...(back.map((v, i) => view.target[i] + v - right[i] * 0.55 + up[i] * 0.75) as Vec3));
       sun.target.position.set(...view.target);
+      unity?.aim(camera);
       r.gl.render(scene, camera);
       checkGpu(r);
       context.drawImage(r.canvas, 0, 0);
@@ -172,6 +178,7 @@ async function render(state: DocState, views: readonly SnapshotView[], options: 
     }
     sun.dispose();
   } finally {
+    unity?.restore();
     bin.dispose();
     // The large buffers go back between pictures.
     if (renderer?.usable) {

@@ -1021,6 +1021,9 @@ export const de = {
     changedOnDiskTitle: 'Datei auf dem Datenträger geändert',
     changedOnDiskText: (name: string) =>
       `Die Datei von „${name}“ wurde geändert, seit du sie geöffnet oder zuletzt gespeichert hast (zum Beispiel durch einen Pull, ein anderes Programm oder ein anderes Lowpo-Fenster). Wenn du jetzt speicherst, ersetzt das die neuere Version.`,
+    fileLockedTitle: 'Datei ist gesperrt',
+    fileLockedText: (name: string, agent: string) =>
+      `Der Agent „${agent}“ arbeitet gerade an der Datei von „${name}“ und hat sie dafür gesperrt. Wenn du jetzt speicherst, kann seine Arbeit verloren gehen.`,
     overwrite: 'Überschreiben',
     saveAsOther: 'Speichern unter…',
   },
@@ -1068,13 +1071,23 @@ export const de = {
     import: 'Importieren…',
     exportAs: (format: string) => `Als ${format} exportieren`,
     /** Format names: file dialog filters, export actions and toasts. */
-    formats: { glb: 'glTF Binär', gltf: 'glTF', obj: 'Wavefront OBJ', stl: 'STL', ply: 'PLY', usdz: 'USDZ', json: 'Minecraft-Java-Modell' },
+    formats: { glb: 'glTF Binär', gltf: 'glTF', fbx: 'FBX', obj: 'Wavefront OBJ', stl: 'STL', ply: 'PLY', usdz: 'USDZ', json: 'Minecraft-Java-Modell' },
     /** Entries of the export submenu that the menu area does not have. */
-    menu: { obj: 'OBJ (Wavefront)', stl: 'STL (3D-Druck)', ply: 'PLY', usdz: 'USDZ (AR)', json: 'Minecraft-Java-Modell (.json)' },
+    menu: { fbx: 'FBX', obj: 'OBJ (Wavefront)', stl: 'STL (3D-Druck)', ply: 'PLY', usdz: 'USDZ (AR)', json: 'Minecraft-Java-Modell (.json)' },
     written: (format: string) => `${format}-Datei geschrieben`,
     imported: 'Importiert',
     importedObjects: (n: number) => `${num(n)} ${n === 1 ? 'Objekt' : 'Objekte'} hinzugefügt`,
     importNotes: (n: number) => (n === 1 ? 'Hinweis zum Import' : `${num(n)} Hinweise zum Import`),
+    exportOnSave: 'Beim Speichern als FBX für Unity exportieren…',
+    stopExportOnSave: 'Nicht mehr beim Speichern exportieren',
+    exportOnSaveSet: (name: string) => `Jedes Speichern schreibt auch ${name}.`,
+    exportOnSaveOff: 'Speichern exportiert nicht mehr',
+    exportedOnSave: 'Beim Speichern exportiert',
+    exportOnSaveFailed: 'Gespeichert, aber nicht exportiert',
+    modelOpened: (name: string) => `${name} geöffnet`,
+    savingWrites: (name: string) => `Speichern schreibt auch ${name}.`,
+    foreignFbx: 'Die FBX-Datei stammt aus einem anderen Programm.',
+    savingKeeps: (name: string) => `Speichern überschreibt ${name} nicht, weil dabei etwas verloren gehen könnte:`,
   },
 
   /** The interactive knife and slide of edit mode: hints in the viewport and what the tools say themselves. */
@@ -1165,6 +1178,7 @@ export const de = {
 
   render: {
     open: 'Rendern…',
+    unityPreview: 'Vorschau wie in Unity (URP)',
     title: 'Rendern',
     sections: { light: 'Licht', backdrop: 'Hintergrund und Boden', camera: 'Kamera', output: 'Ausgabe' },
     environment: 'Umgebung',

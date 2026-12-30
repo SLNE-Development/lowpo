@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { emitAgentEvent } from '../agent/events';
 import { createScriptSession, parsePythonLine, type ScriptStats } from '../agent/script';
 import type { AgentToolsService } from '../agent/service';
+import { baseName, folderOf, isAbsolutePath } from '../fileJobs/paths';
 import { activeDoc } from '../state';
 import type { AnyCommand, CommandContext } from './registry';
 import { defineCommand } from './registry';
@@ -21,11 +22,13 @@ export const JS_API_HINT =
   '`await lowpo.execute(commandIdOrToolName, params)` runs any editor command and returns its result (e.g. lowpo.execute("scene_add_primitive", { type: "cube" })); ' +
   '`lowpo.addMesh(spec)` queues one mesh (the params of scene_add_mesh) and `await lowpo.flush()` adds all queued meshes in ONE step (also done automatically at the end and before every execute); `await lowpo.addMeshes([spec, ...])` adds a list at once and returns the ids - use these for bulk content, they avoid per-object work: 1,000 houses take well under a second; ' +
   '`await lowpo.state()` returns { objects: [{ id, name, groupId, materialId, visible, position, rotation, scale, vertexCount, faceCount, meta }], groups, materials } (no meshes); `await lowpo.getObject(idOrName)` returns one object with its mesh; ' +
-  'helpers `lowpo.box(w, h, d)` and `lowpo.prism(points2d, height)` return { positions, faces } for quick geometry. The value the script returns (JSON) is the "result".';
+  'helpers `lowpo.box(w, h, d)` and `lowpo.prism(points2d, height)` return { positions, faces } for quick geometry. The value the script returns (JSON) is the "result". ' +
+  'Files of your own: `import { wall } from "./walls.js"` at the start of a line, or `const { wall } = await include("./walls.js")`; paths count from the file that imports, then from the folders in `include`. Included files see `lowpo`, `args` and `console` and use `export`. Errors name the file, the line and the objects of the command.';
 
 export const PYTHON_HINT =
-  'PYTHON runs as a subprocess of the desktop app (python / python3 / py from PATH; check app_capabilities). It talks to Lowpo by printing NDJSON lines {"tool": "scene_add_mesh", "params": {...}} to stdout, which Lowpo runs in order while the script is running; other output is console text. ' +
-  '`import lowpo` gives `lowpo.args`, `lowpo.call(tool, **params)`, `lowpo.add_meshes(items)` (one bulk step) and `lowpo.log(...)`. It is one-way: Python cannot read results or the scene (use JavaScript for that).';
+  'PYTHON runs as a subprocess of the desktop app (python / python3 / py from PATH; check app_capabilities). `import lowpo` gives `lowpo.args`, `lowpo.call(tool, **params)` (runs a tool and returns its result; raises lowpo.LowpoError), `lowpo.state()` and `lowpo.get_object(idOrName)` (as in JavaScript), `lowpo.add_meshes(items)` (one bulk step, returns the ids), `lowpo.send(tool, **params)` (does not wait: faster for thousands of calls) and `lowpo.log(...)`. ' +
+  'The package also builds, checks, reads and writes models without the editor (lowpo.box, prism, lathe, merge, check, read, write; `lowpo-cli python <folder>` puts it where other programs can import it). Modules are imported from the folder of the script and from `include`. ' +
+  'Without the package: print NDJSON lines {"tool": "scene_add_mesh", "params": {...}} to stdout; with an "id" the answer {"id", "ok", "result" | "error"} arrives as a line on stdin. Other output is console text.';
 
 function service(ctx: CommandContext): AgentToolsService {
   if (!ctx.services.agent) throw new Error('Scripts need the desktop editor (the agent tools service is not available)');
@@ -60,6 +63,7 @@ export function createScriptCommands(all: () => readonly AnyCommand[]) {
         language: z.enum(['js', 'python']).default('js'),
         code: z.string().max(5_000_000).optional(),
         file: z.string().min(1).optional(),
+        include: z.array(z.string().refine(isAbsolutePath, 'must be an absolute path')).max(20).optional().describe('Folders (absolute) with files of your own to import from.'),
         args: z.unknown().optional(),
         timeoutMs: z.number().int().min(100).max(MAX_SCRIPT_TIMEOUT).default(DEFAULT_SCRIPT_TIMEOUT),
       }),
@@ -70,7 +74,9 @@ export function createScriptCommands(all: () => readonly AnyCommand[]) {
         const stats: ScriptStats = { commands: 0, objectsAdded: 0, logs: [] };
         // The script is bound to the document it starts in, whatever it opens or activates meanwhile.
         const docId = activeDoc(ctx.get()).id;
-        const session = createScriptSession(ctx, docId, lookup, stats);
+        const read = agent.readScriptFile;
+        const files = read && { folder: p.file === undefined ? null : folderOf(p.file), include: p.include ?? [], read: (path: string) => read(path) };
+        const session = createScriptSession(ctx, docId, lookup, stats, files);
         const host = session.host;
         const before = ctx.get();
         let result: unknown = null;
@@ -83,7 +89,7 @@ export function createScriptCommands(all: () => readonly AnyCommand[]) {
               if (!agent.readScriptFile) throw new Error('Script files can only be read in the desktop app');
               code = await agent.readScriptFile(p.file!);
             }
-            result = await agent.runJs(code, p.args ?? null, host, p.timeoutMs);
+            result = await agent.runJs(code, p.args ?? null, host, p.timeoutMs, p.file === undefined ? undefined : baseName(p.file));
           } else {
             const python = agent.python;
             if (!python) throw new Error('Python scripts need the desktop app: Lowpo runs them as a python subprocess. Use language "js" instead (it runs inside Lowpo).');
@@ -93,15 +99,22 @@ export function createScriptCommands(all: () => readonly AnyCommand[]) {
             // Lines arrive while the script runs; they are run strictly in order.
             let queue: Promise<void> = Promise.resolve();
             let failure: Error | null = null;
-            const run = await python.run({ code: p.code, file: p.file, args: p.args ?? null, timeoutMs: p.timeoutMs }, (line) => {
+            const run = await python.run({ code: p.code, file: p.file, include: p.include, args: p.args ?? null, timeoutMs: p.timeoutMs }, (line, reply) => {
               const parsed = parsePythonLine(line);
+              const id = parsed.kind === 'log' ? undefined : parsed.id;
+              const answer = (body: { ok: true; result: unknown } | { ok: false; error: string }) => {
+                if (id !== undefined) reply(JSON.stringify({ id, ...body }));
+              };
               queue = queue.then(async () => {
-                if (failure) return;
+                // A command nobody waited for has failed: the script ends at its next call.
+                if (failure) return answer({ ok: false, error: `an earlier command failed: ${failure.message}` });
                 try {
                   if (parsed.kind === 'log') await host({ op: 'log', level: 'log', text: parsed.text });
-                  else await host({ op: 'execute', command: parsed.command, params: parsed.params });
+                  else answer({ ok: true, result: await host(parsed.kind === 'request' ? parsed.request : { op: 'execute', command: parsed.command, params: parsed.params }) });
                 } catch (error) {
-                  failure = new Error(`${parsed.kind === 'command' ? parsed.command : 'output'}: ${error instanceof Error ? error.message : String(error)}`);
+                  const message = error instanceof Error ? error.message : String(error);
+                  if (id !== undefined) answer({ ok: false, error: message });
+                  else failure = new Error(`${message}${parsed.kind !== 'log' && parsed.line !== undefined ? ` (line ${parsed.line})` : ''}`);
                 }
               });
             });

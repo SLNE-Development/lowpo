@@ -16,6 +16,7 @@
 //
 // What a node cannot say is noted in `extras.lowpo` for our own import (gltfHierarchy.ts), see `LowpoNode`.
 import { PropertyBinding } from 'three';
+import { isAnchor } from '../core/anchors';
 import { hasZeroScale, inheritsScale, isUniformScale, localTransform, parentedIds, parentOf } from '../core/hierarchy';
 import { own } from '../core/state';
 import type { DocState, EmptyDisplay, SceneObject, Transform, Vec3 } from '../core/types';
@@ -31,6 +32,8 @@ export interface LowpoNode {
   /** `group`: a group of the document. `mesh`: the geometry and scale of the object one node up. Absent: an object. */
   kind?: 'group' | 'mesh';
   empty?: EmptyDisplay;
+  /** The empty is an anchor (core/anchors.ts). */
+  anchor?: true;
   /** World scale of an object without a mesh whose node is unscaled. */
   scale?: Vec3;
   /** The scale of a mesh node that is written with a scale of 0 because its object is hidden (an animation shows it later): the one it has when shown. */
@@ -315,6 +318,7 @@ export function planNodes(source: DocState, state: DocState, items: readonly Exp
     const split = frame !== obj.transform;
     const note: LowpoNode = {
       ...(obj.empty ? { empty: obj.empty } : {}),
+      ...(isAnchor(obj) ? { anchor: true as const } : {}),
       ...(obj.armature ? { armature: true as const } : {}),
       ...(split && !single ? { scale: obj.transform.scale } : {}),
       ...(parent && !inheritsScale(obj) ? { inheritScale: false } : {}),

@@ -8,14 +8,21 @@ such as Claude can drive the editor while you watch every change happen live.
 
 - **Polygon modeling**: primitives, text and tubes; extrude, inset, bevel, loop cut, subdivide, merge, fill, booleans,
   mirror; vertex, edge and face selection with loops, rings and grow/shrink; non-destructive modifiers
-- **UV editing**: unwrap, pack, transform
-- **Materials**: PBR materials, importable from other projects
-- **Texture painting**: paint layers with blending, fill, merge and flatten; normal map from height
-- **Baking**: normal and ambient occlusion maps
-- **Animation**: keyframes, motion presets, path following, camera orbits and a timeline with playback
+- **Shapes and building blocks**: sweeps, lathes, lofts, extrusions (also from SVG), curves, walls with openings, roofs,
+  stairs, wheels, rocks and trees, and your own generators as files
+- **Model check and repair**: finds z-fighting, hidden, flipped, open and thin geometry in thousands of files, draws a
+  picture per finding and repairs what it safely can
+- **UV editing**: unwrap, pack, transform, texture scale in metres, decals, trim sheets
+- **Materials**: PBR materials per object or per face, a shared library for all models of a project
+- **Texture painting**: paint layers with blending, fill, merge and flatten; normal map from height; tileable patterns
+- **Baking**: normal and ambient occlusion maps, atlases, palettes, wear and dirt, vertex colours
+- **Animation**: keyframes, motion presets, path following, camera orbits and a timeline with playback; skeletons with
+  inverse kinematics, retargeting, clothing checks and simple physics
+- **Levels of detail and collision shapes** for games
 - **Path-traced rendering** for presentation-quality images
-- **Import and export**: glTF/GLB, OBJ, STL, PLY, FBX (import), USDZ (export), and native `.lowpo` projects
-- **MCP server for AI agents**: 150+ tools covering every editor action, batch execution from JSON files, off-screen
+- **Import and export**: glTF/GLB, OBJ, STL, PLY, FBX (with a Unity preset), USDZ (export), and native `.lowpo` projects
+- **Command line** next to the open editor: check, fix, export, render, lod and run over whole folders
+- **MCP server for AI agents**: 450+ tools covering every editor action, batch execution from JSON files, off-screen
   screenshots, and per-document targeting, so an agent can work in a background tab
 
 ## Install
@@ -43,6 +50,23 @@ that Lowpo generates on first start. Click the MCP indicator in the status bar t
 ```bash
 claude mcp add --transport http lowpo http://127.0.0.1:4737/mcp --header "Authorization: Bearer <token>"
 ```
+
+## Command line
+
+`lowpo-cli` lies next to the app (on Windows in `%LOCALAPPDATA%\Lowpo`; the installer does not change the `PATH`). It
+runs any command of the editor without a window and next to an open editor, prints JSON and ends with 0 (done, nothing
+found), 1 (findings or errors) or 2 (wrong usage):
+
+```bash
+lowpo-cli render models/ --output sheet.png --columns 6
+lowpo-cli export models/ --format obj --output ../game/Assets/Models   # only what changed
+lowpo-cli run models/ --script fix.js --backup --concurrency 4 --memory-limit 3000 --dry-run
+lowpo-cli call files.search --files models/ --query chair --max-triangles 2000
+lowpo-cli commands                                                      # all of them; describe <command> explains one
+```
+
+`lowpo-cli python <folder>` writes a Python package that builds, checks, reads and writes models without the editor and
+calls the command line: see [python/README.md](python/README.md).
 
 ## Build from source
 

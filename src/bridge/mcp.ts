@@ -61,8 +61,10 @@ function inputSchema(def: (typeof commands)[number]): unknown {
   // io: 'input' describes what callers send, so fields with defaults are not required.
   const schema = z.toJSONSchema(def.params, { io: 'input', unrepresentable: 'any' }) as Record<string, unknown>;
   const properties = (schema.properties ?? {}) as Record<string, unknown>;
-  if (Object.hasOwn(properties, 'documentId')) return schema;
-  return { ...schema, properties: { ...properties, documentId: { type: 'string', description: documentIdDescription(def.id) } } };
+  // What `agent` is for is said once, in the server's instructions.
+  const agent = Object.hasOwn(properties, AGENT_FIELD) ? {} : { [AGENT_FIELD]: { type: 'string' } };
+  const documentId = Object.hasOwn(properties, 'documentId') ? {} : { documentId: { type: 'string', description: documentIdDescription(def.id) } };
+  return { ...schema, properties: { ...properties, ...documentId, ...agent } };
 }
 
 export function buildManifest(): CommandManifestEntry[] {
@@ -88,6 +90,20 @@ export function splitDocumentId(command: string, params: unknown): { params: unk
   if (documentId === undefined || documentId === null) return { params: rest };
   if (typeof documentId !== 'string') throw new Error('documentId must be a string: the id of an open document (see document_list)');
   return { params: rest, documentId };
+}
+
+/** Per-call field with the name of the AI client; the backend hands it on from a batch to its commands (tools.rs). */
+export const AGENT_FIELD = 'agent';
+
+/** Takes the name of the AI client out of the params, unless the command has a parameter of that name. */
+export function splitAgent(command: string, params: unknown): { params: unknown; agent?: string } {
+  if (typeof params !== 'object' || params === null || Array.isArray(params) || !Object.hasOwn(params, AGENT_FIELD)) return { params };
+  const def = commandsById.get(command);
+  if (def && AGENT_FIELD in def.params.shape) return { params };
+  const { [AGENT_FIELD]: agent, ...rest } = params as Record<string, unknown>;
+  if (agent === undefined || agent === null) return { params: rest };
+  if (typeof agent !== 'string' || agent.trim() === '' || agent.length > 100) throw new Error('agent must be a name of 1 to 100 characters');
+  return { params: rest, agent: agent.trim() };
 }
 
 /** Reserved per-call field: the backend adds it to every command of a transaction batch (src-tauri batch.rs). */
@@ -164,10 +180,11 @@ export async function handleCall({ requestId, command, params }: McpCall): Promi
     if (internal) {
       // What an internal call opens or changes through `execute` belongs to the batch it is part of (file_open in a transaction).
       const options = tagged.transaction === undefined ? {} : { transaction: tagged.transaction };
-      await reply({ requestId, ok: true, result: await internal(tagged.params as never, options), error: null }, command);
+      await reply({ requestId, ok: true, result: await internal(splitAgent(command, tagged.params).params as never, options), error: null }, command);
       return;
     }
-    const call = splitDocumentId(command, tagged.params);
+    const named = splitAgent(command, tagged.params);
+    const call = splitDocumentId(command, named.params);
     // Shown on that document's tab, from the start of the call (it may take a while) to a few seconds after its end.
     const worked = workedDocument(useApp.getState(), command, call.params, call.documentId);
     if (worked) noteAgentActivity(worked);
@@ -176,6 +193,7 @@ export async function handleCall({ requestId, command, params }: McpCall): Promi
       origin: 'agent',
       ...(withdrawable ? { signal: controller.signal } : {}),
       ...(call.documentId === undefined ? {} : { documentId: call.documentId }),
+      ...(named.agent === undefined ? {} : { agent: named.agent }),
       ...(tagged.transaction === undefined ? {} : { transaction: tagged.transaction }),
     });
     const opened = OPENING_COMMANDS.has(command) ? (result as { id?: unknown } | null)?.id : undefined;

@@ -386,6 +386,7 @@ const rows: Row[] = [
     sharp: 2,
     steps: 2,
   },
+  { command: 'scene.set_origin', sameCorners: true, apply: on('scene.set_origin', (id) => ({ ids: [id], to: 'corner' })), seams: 2, sharp: 2 },
   { command: 'scene.mirror_objects', sameCorners: true, apply: on('scene.mirror_objects', (id) => ({ ids: [id], axis: 'x', duplicate: false })), seams: 2, sharp: 2 },
   { command: 'scene.duplicate_objects', apply: async (id) => (await run('scene.duplicate_objects', { ids: [id] }), state().order.at(-1)!), seams: 2, sharp: 2 },
   {
@@ -544,7 +545,11 @@ const others = ids(`
   document.lock document.mark_saved document.import_java document.import_bbmodel document.open_model_file
   document.convert_models
   edit.enter edit.exit edit.toggle edit.set_element_mode
-  export.file export.gltf
+  export.file export.gltf export.on_save render.unity_preview
+  measure.distance measure.opening measure.thickness measure.surface measure.stairs model.diff
+  scene.align scene.distribute scene.snap scene.drop anchor.add anchor.list anchor.remove anchor.join
+  files.run files.export files.stale_exports files.index files.search files.similar
+  file.lock file.unlock file.locks history.undo_agent
   font.list
   group.create group.ungroup group.delete group.rename group.move group.select group.set_visible group.list
   history.undo history.redo history.list history.goto history.begin_transaction history.commit_transaction

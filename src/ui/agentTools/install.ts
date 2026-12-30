@@ -1,10 +1,8 @@
 // Wires the agent tools into the app: the service, the dockable panels, and the agent events that make what
 // an agent does over MCP visible (sync toasts, the gallery, the check panel, the script console).
 import { FileCode2, ScanSearch } from 'lucide-react';
-import { services } from '../../app/store';
 import { onAgentEvent } from '../../core/agent/events';
 import { getT, type Dictionary } from '../../i18n';
-import { createAgentToolsService } from '../../agentTools';
 import type { Action } from '../actions';
 import { openPanel, togglePanel } from '../layout/layoutStore';
 import { registerPanel } from '../layout/registry';
@@ -21,11 +19,10 @@ const SYNC_WINDOW = 800;
 
 let installed = false;
 
-/** Registers the service, the panels and the event listeners. Call once, before the layout is loaded. */
+/** Registers the panels and the event listeners. Call once, before the layout is loaded. */
 export function installAgentTools(): void {
   if (installed) return;
   installed = true;
-  services.agent = createAgentToolsService();
 
   registerPanel({ id: SCRIPTS_PANEL, title: (t) => t.agentTools.scripts.title, icon: FileCode2, component: ScriptPanel, side: 'right', column: 'agent', group: 'agent', order: 26, width: 360, open: false, shortcutAction: 'agent.scripts' });
   registerPanel({ id: CHECKS_PANEL, title: (t) => t.agentTools.checks.title, icon: ScanSearch, component: CheckPanel, side: 'right', column: 'agent', group: 'agent', order: 27, width: 360, open: false, shortcutAction: 'agent.checks' });

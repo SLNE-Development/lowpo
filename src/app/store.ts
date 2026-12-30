@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { guardedBatch } from '../core/batch/guard';
 import { commandsById } from '../core/commands';
 import type { CommandContext } from '../core/commands/registry';
 import { runCommandOn } from '../core/commands/targeting';
@@ -28,7 +29,13 @@ function withoutJobs(base: CommandContext): CommandContext {
  * need the result and a rollback must take it back, so no background jobs. The user's own commands keep their jobs.
  */
 function contextFor(options: ExecuteOptions | undefined): CommandContext {
-  return options?.transaction || (options?.origin === 'agent' && hasOpenUntrackedTransaction()) ? withoutJobs(ctx) : ctx;
+  // Every call has its own view of the files: it notices when one it read has changed before it writes it back.
+  const own: CommandContext = services.batch
+    ? { ...ctx, services: { ...services, batch: guardedBatch(services.batch, options?.agent) }, ...(options?.agent === undefined ? {} : { agent: options.agent }) }
+    : options?.agent === undefined
+      ? ctx
+      : { ...ctx, agent: options.agent };
+  return options?.transaction || (options?.origin === 'agent' && hasOpenUntrackedTransaction()) ? withoutJobs(own) : own;
 }
 
 /** The command currently running or queued last; null when idle. */
@@ -47,6 +54,8 @@ export interface ExecuteOptions {
   documentId?: string;
   /** Who asked for the command: an AI client over MCP ('agent') or the user (default). Shown in the activity list. */
   origin?: 'agent' | 'user';
+  /** The name the AI client gave itself: its undo steps carry it, and file locks go by it. */
+  agent?: string;
   /** Aborting before the command has started (it still waits in the queue) drops it; once it runs, it runs to its end. */
   signal?: AbortSignal;
   /**

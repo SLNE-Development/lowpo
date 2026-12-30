@@ -6,7 +6,9 @@ import type { JobService } from './jobs';
 import type { UpdateService } from './update';
 import type { AgentToolsService } from './agent/service';
 import type { BatchService } from './batch/service';
+import type { FileJobsService } from './fileJobs/service';
 import type { SnapshotService } from './capture/service';
+import type { ExportTarget } from './exportOnSave';
 import type { MinecraftAssetsService } from './minecraftAssets';
 import type { ModelFileService } from './modelFiles';
 import type { PixelOp, TextureTransform } from './pixelOps';
@@ -822,6 +824,8 @@ export interface DocState {
   readonly assets?: Readonly<Record<string, AssetDef>>;
   /** Named areas (`area.define`), by id. Absent = none. */
   readonly areas?: Readonly<Record<string, AreaDef>>;
+  /** Model files that saving the document writes as well (core/exportOnSave.ts). Absent = none. */
+  readonly exportOnSave?: readonly ExportTarget[];
 }
 
 export const docFormats = ['free', 'minecraft_java'] as const;
@@ -916,6 +920,11 @@ export interface HistoryStep {
   readonly time: number;
   /** The document as it was created or opened, by `command`. */
   readonly origin?: true;
+  /** The AI client that made the change, if it gave its name; `key` tells its steps apart. */
+  readonly agent?: string;
+  readonly key?: string;
+  /** The steps a history.undo_agent took back, by key. */
+  readonly undid?: readonly string[];
 }
 
 export interface Doc {
@@ -1089,8 +1098,10 @@ export interface ViewportService {
 }
 
 /** `json` is a Minecraft Java block/item model (Minecraft documents only; see core/minecraft/javaExport.ts). */
-export const exportFormats = ['glb', 'gltf', 'obj', 'stl', 'ply', 'usdz', 'json'] as const;
+export const exportFormats = ['glb', 'gltf', 'fbx', 'obj', 'stl', 'ply', 'usdz', 'json'] as const;
 export type ExportFormat = (typeof exportFormats)[number];
+/** The formats that hold nodes with parents and empties, skeletons and clips. */
+export const isSceneFormat = (format: ExportFormat): boolean => format === 'glb' || format === 'gltf' || format === 'fbx';
 
 /** `lowpo` is a project file whose content is merged into the document; `import.file` reads it itself, without the import service. */
 export const importFormats = ['glb', 'gltf', 'obj', 'stl', 'ply', 'fbx', 'lowpo'] as const;
@@ -1103,7 +1114,7 @@ export interface ExportResult {
   /** OBJ only: the material library, to be written next to the .obj as `mtlName`. */
   mtl?: string;
   mtlName?: string;
-  /** OBJ only: the texture images the .mtl refers to, to be written next to it. */
+  /** The texture images to be written next to the file: those the .mtl of an OBJ refers to, or an FBX with `textures: 'files'`. */
   files?: { name: string; base64: string }[];
   /** What the file could not hold, e.g. an animation in a format that has none. Absent = nothing to report. */
   warnings?: string[];
@@ -1119,8 +1130,13 @@ export interface ExportService {
    * (unless `animations` is false; default true) as one glTF animation per clip in the order of the clips, or per clip
    * of `clips` (ids or names, core/clips.ts; default all). Hidden objects that a key shows are written too: for that the exporter
    * resolves `source` again, so `state` must be exactly `flattenAssets(source)` (or `source` itself) whenever `source` is given.
+   * FBX files are the same in all of this. `textures` (FBX): images inside the file (`embed`, the default) or next to it (`files`).
+   * `vertexColors` (FBX): `srgb` (default) as Blender and most readers take them, or `linear` for Unity, which hands them to shaders as they are.
    */
-  export(state: DocState, opts: { format: ExportFormat; ids?: readonly string[]; name?: string; source?: DocState; sourceIds?: readonly string[]; animations?: boolean; clips?: readonly string[] }): Promise<ExportResult>;
+  export(
+    state: DocState,
+    opts: { format: ExportFormat; ids?: readonly string[]; name?: string; source?: DocState; sourceIds?: readonly string[]; animations?: boolean; clips?: readonly string[]; textures?: 'embed' | 'files'; vertexColors?: 'srgb' | 'linear' },
+  ): Promise<ExportResult>;
 }
 
 /** What an importer read from a file: plain data that `import.file` adds to the document. Indices refer to the arrays here. */
@@ -1207,9 +1223,21 @@ export const importMaterials = ['split', 'faces'] as const;
 export type ImportMaterials = (typeof importMaterials)[number];
 
 export interface ImportService {
-  /** Parses a file. Throws an Error with a clear English message if it cannot be read. */
-  /** `files`: what lies next to an .obj (core/mtl.ts); without its .mtl the materials come in by name only. */
-  import(file: { format: Exclude<ImportFormat, 'lowpo'>; name: string; base64?: string; text?: string; hierarchy?: ImportHierarchy; materials?: ImportMaterials; files?: readonly { name: string; base64: string }[] }): Promise<ImportedScene>;
+  /**
+   * Parses a file. Throws an Error with a clear English message if it cannot be read. `files`: what lies next to an .obj
+   * (core/mtl.ts); without its .mtl the materials come in by name only. `beside` reads an image next to an .fbx that
+   * Lowpo wrote, null if there is none.
+   */
+  import(file: {
+    format: Exclude<ImportFormat, 'lowpo'>;
+    name: string;
+    base64?: string;
+    text?: string;
+    hierarchy?: ImportHierarchy;
+    materials?: ImportMaterials;
+    files?: readonly { name: string; base64: string }[];
+    beside?: (name: string) => Promise<Uint8Array | null>;
+  }): Promise<ImportedScene>;
 }
 
 /** One point of a brush stroke: texture coordinates (v up, 0..1) and optional pen pressure (0..1, default 1). */
@@ -1378,6 +1406,8 @@ export interface Services {
   meshWorker?: MeshWorkerService | null;
   /** Model files on disk for commands that work on many of them without opening tabs (src/batch; core/batch/testing.ts in tests). */
   batch?: BatchService | null;
+  /** Journals, backups, file locks and worker processes (src/batch/fileJobs.ts; core/fileJobs/testing.ts in tests). */
+  fileJobs?: FileJobsService | null;
   /** Pictures of any document state, open or not, without the viewport (src/snapshots; core/capture/service.ts). */
   snapshots?: SnapshotService | null;
   /** Set where a command's later steps need its result and a rollback must take it back (scripts, transactions): automatic weights are computed in the call, whatever `autoWeights` is. */

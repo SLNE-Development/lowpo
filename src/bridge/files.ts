@@ -1,6 +1,7 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { execute, selectActiveDoc, useApp } from '../app/store';
+import type { ExportOutcome } from '../core/exportOnSave';
 import { isProjectPath } from '../core/project';
 import type { SkipCode } from '../core/textureLibrary';
 import { importFormats, type ExportFormat, type ExportResult, type ImportFormat } from '../core/types';
@@ -10,7 +11,9 @@ import { assertNotRewriting, detachReplaced } from '../ui/projects/projectsStore
 import { openPath, savePath } from './dialogPaths';
 import { suggestedFileName } from './fileNames';
 import { rememberDiskTime } from './fileTimes';
+import { notifyExports } from '../ui/exportNotices';
 import { openOrActivate } from './openFile';
+import { projectBesideModel } from './openModel';
 import { noteRecentFile } from './recentFiles';
 import { confirmSaveOver } from './saveGuard';
 
@@ -86,7 +89,7 @@ export async function saveProject(opts?: {
   } else {
     const changed = opts?.changedOnDisk === true && own !== null;
     const chosen = await save({
-      defaultPath: changed ? copyPath(own) : (own ?? savePath('projectsFolder', suggestedFileName(documentName(current), 'lowpo'))),
+      defaultPath: changed ? copyPath(own) : (own ?? projectBesideModel(current) ?? savePath('projectsFolder', suggestedFileName(documentName(current), 'lowpo'))),
       filters: [projectFilter()],
       ...(changed ? { title: getT().dialogs.changedOnDiskTitle } : {}),
     });
@@ -107,7 +110,9 @@ export async function saveProject(opts?: {
   const marked = (await execute('document.mark_saved', { id: doc.id, filePath: path, name: fileStem(path), revision: doc.revision })) as {
     library?: LibrarySaveReport;
     unsavedTextures?: { textureId: string; location: string; code: SkipCode }[];
+    exports?: ExportOutcome[];
   };
+  notifyExports(marked.exports);
   // Every save counts, not only a new path.
   noteRecentFile(path);
   if (marked.library?.failed.length) opts?.onLibraryFailed?.(marked.library.failed);
@@ -155,6 +160,24 @@ export async function exportFile(format: ExportFormat, opts?: { selectionOnly?: 
     await invoke('write_binary_file', { path, base64: exported.base64 ?? '' });
   }
   return true;
+}
+
+/**
+ * Asks for the FBX file that every save of the active document writes from now on, or turns that off if it is on.
+ * Resolves with the name of the file, '' when turned off, null if cancelled.
+ */
+export async function toggleExportOnSave(): Promise<string | null> {
+  requireDesktop();
+  const doc = selectActiveDoc(useApp.getState());
+  if (doc.state.exportOnSave?.length) {
+    await execute('export.on_save', { targets: [] }, { documentId: doc.id });
+    return '';
+  }
+  const chosen = await save({ defaultPath: savePath('exportFolder', suggestedFileName(documentName(doc), 'fbx')), filters: [{ name: getT().files.formats.fbx, extensions: ['fbx'] }] });
+  if (!chosen) return null;
+  const path = withExtension(chosen, 'fbx');
+  await execute('export.on_save', { targets: [{ path, preset: 'unity' }] }, { documentId: doc.id });
+  return fileName(path);
 }
 
 export interface ImportOutcome {

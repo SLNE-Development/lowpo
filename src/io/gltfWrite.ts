@@ -7,7 +7,7 @@ import { rootBonesOf } from '../core/rig/model';
 import { uniqueName } from '../core/state';
 import type { Animation, DocState, Material, Texture } from '../core/types';
 import { fromBase64, toBase64 } from './bytes';
-import { planMotion, writeAnimation } from './gltfAnimation';
+import { planMotion, writeAnimation, type AccessorSink } from './gltfAnimation';
 import { SCENE_NAME, planNodes, type NodeOptions, type NodePlan } from './gltfNodes';
 import { planSkins } from './gltfSkin';
 import type { ImageOps, PackedImage } from './imageOps';
@@ -102,12 +102,46 @@ function writeTransparency(out: Json, pbr: Json, material: Material, pixelated: 
   }
 }
 
+/** The clips of a file and the document they are from (see `planExport`). */
+export interface ClipsToWrite {
+  source: DocState;
+  animations: readonly Animation[];
+  names: readonly string[];
+  /** The document has several clips: every warning then says which one it is about. */
+  several: boolean;
+  warnings: string[];
+}
+
+/** The animation of the document (gltfAnimation.ts): one glTF animation per clip, named after it, whose arrays go to `sink`. */
+export function writeClips({ source, animations, names, several, warnings }: ClipsToWrite, plan: NodePlan, sink: AccessorSink): Json[] {
+  return animations.flatMap((animation, i): Json[] => {
+    const own: string[] = [];
+    // `rootMotion: 'remove'` takes the horizontal movement of the root bone of an armature, else of the root object, out (without one it only warns).
+    const removeRoot = animation.clip?.rootMotion === 'remove';
+    const rootBones = removeRoot ? rootBonesOf(source) : [];
+    if (removeRoot && source.rootObject === undefined && rootBones.length === 0) {
+      const rigged = source.order.some((id) => source.objects[id]?.armature !== undefined);
+      // A root bone that is set but gone or given a parent bone since.
+      const stale = source.order.flatMap((id) => {
+        const armature = source.objects[id]?.armature;
+        return armature?.rootBone === undefined ? [] : [`The root bone "${armature.bones.find((b) => b.id === armature.rootBone)?.name ?? armature.rootBone}" of "${source.objects[id].name}" is gone or has a parent bone. `];
+      });
+      own.push(`${stale.join('')}rootMotion "remove" needs a ${rigged ? 'root bone (armature.set_root_bone) or a ' : ''}root object (scene.set_root): the movement of the root is written as animated.`);
+    }
+    const written = writeAnimation(source, animation, plan, sink, own, names[i], removeRoot && rootBones.length === 0 ? source.rootObject : undefined, rootBones);
+    const label = several ? `Clip "${names[i]}": ` : '';
+    warnings.push(...own.map((w) => label + w));
+    if (!written && several && own.length === 0) warnings.push(`${label}there is nothing to export in this clip, so it was left out.`);
+    return written ? [written] : [];
+  });
+}
+
 /**
  * Builds the glTF document. Conventions: our UVs have v up, glTF has v down, so v is written as 1 - v and
  * images stay as they are. Metallic and roughness maps are packed into one image (G = roughness,
  * B = metallic) because glTF has a single slot for both; all other textures keep their original file bytes.
  */
-async function build(state: DocState, items: readonly ExportItem[], ops: ImageOps, embedImages: boolean, plan: NodePlan, animate?: { source: DocState; animations: readonly Animation[]; names: readonly string[]; several: boolean; warnings: string[] }) {
+async function build(state: DocState, items: readonly ExportItem[], ops: ImageOps, embedImages: boolean, plan: NodePlan, animate?: ClipsToWrite) {
   const buffer = new Buffer();
   const meshes: Json[] = [];
   const materials: Json[] = [];
@@ -272,29 +306,8 @@ async function build(state: DocState, items: readonly ExportItem[], ops: ImageOp
     skeleton: skin.node,
     ...(skin.extra >= 0 ? { extras: { lowpo: { armatureJoint: skin.extra } } } : {}),
   }));
-  // The animation of the document (gltfAnimation.ts), after the nodes it moves.
-  // One glTF animation per clip, named after it; with several clips every warning says which clip it is about.
-  const animations = (animate?.animations ?? []).flatMap((animation, i) => {
-    const { source, names, several, warnings } = animate!;
-    const own: string[] = [];
-    // `rootMotion: 'remove'` takes the horizontal movement of the root bone of an armature, else of the root object, out (without one it only warns).
-    const removeRoot = animation.clip?.rootMotion === 'remove';
-    const rootBones = removeRoot ? rootBonesOf(source) : [];
-    if (removeRoot && source.rootObject === undefined && rootBones.length === 0) {
-      const rigged = source.order.some((id) => source.objects[id]?.armature !== undefined);
-      // A root bone that is set but gone or given a parent bone since.
-      const stale = source.order.flatMap((id) => {
-        const armature = source.objects[id]?.armature;
-        return armature?.rootBone === undefined ? [] : [`The root bone "${armature.bones.find((b) => b.id === armature.rootBone)?.name ?? armature.rootBone}" of "${source.objects[id].name}" is gone or has a parent bone. `];
-      });
-      own.push(`${stale.join('')}rootMotion "remove" needs a ${rigged ? 'root bone (armature.set_root_bone) or a ' : ''}root object (scene.set_root): the movement of the root is written as animated.`);
-    }
-    const written = writeAnimation(source, animation, plan, (data, type, bounds) => buffer.accessor(data, type, 0, bounds), own, names[i], removeRoot && rootBones.length === 0 ? source.rootObject : undefined, rootBones);
-    const label = several ? `Clip "${names[i]}": ` : '';
-    warnings.push(...own.map((w) => label + w));
-    if (!written && several && own.length === 0) warnings.push(`${label}there is nothing to export in this clip, so it was left out.`);
-    return written ?? [];
-  });
+  // The animation of the document, after the nodes it moves.
+  const animations = animate ? writeClips(animate, plan, (data, type, bounds) => buffer.accessor(data, type, 0, bounds)) : [];
 
   const json: Json = {
     asset: { version: '2.0', generator: 'Lowpo', ...(plan.hierarchy ? { extras: { lowpo: { hierarchy: true } } } : {}) },
@@ -362,8 +375,8 @@ export interface GltfOptions extends NodeOptions {
   warnings?: string[];
 }
 
-/** The nodes of a file, and what its animation needs, which also decides which objects get a node of their own. */
-function planned(state: DocState, items: readonly ExportItem[], options: GltfOptions) {
+/** The nodes of a file (FBX files have the same ones), and what its animation needs, which also decides which objects get a node of their own. */
+export function planExport(state: DocState, items: readonly ExportItem[], options: GltfOptions): { plan: NodePlan; animate: ClipsToWrite | undefined } {
   const source = options.source ?? state;
   // One plan per animation (clip), merged: the nodes have to suit all of them. Clip names are made unique.
   const animations = options.animations === false ? [] : pickClips(source, options.clips);
@@ -382,7 +395,7 @@ function planned(state: DocState, items: readonly ExportItem[], options: GltfOpt
 
 /** GLB: one self-contained binary file, images stored as they are. */
 export async function writeGlb(state: DocState, items: readonly ExportItem[], ops: ImageOps, options: GltfOptions = {}): Promise<Uint8Array<ArrayBuffer>> {
-  const { plan, animate } = planned(state, items, options);
+  const { plan, animate } = planExport(state, items, options);
   const { json, bin } = await build(state, items, ops, false, plan, animate);
   if (bin.byteLength > 0) json.buffers = [{ byteLength: bin.byteLength }];
   return packGlb(json, bin);
@@ -390,7 +403,7 @@ export async function writeGlb(state: DocState, items: readonly ExportItem[], op
 
 /** glTF JSON text, self-contained: the geometry buffer and the images are embedded as data URIs. */
 export async function writeGltf(state: DocState, items: readonly ExportItem[], ops: ImageOps, options: GltfOptions = {}): Promise<string> {
-  const { plan, animate } = planned(state, items, options);
+  const { plan, animate } = planExport(state, items, options);
   const { json, bin } = await build(state, items, ops, true, plan, animate);
   if (bin.byteLength > 0) json.buffers = [{ byteLength: bin.byteLength, uri: `data:application/octet-stream;base64,${toBase64(bin)}` }];
   return JSON.stringify(json);

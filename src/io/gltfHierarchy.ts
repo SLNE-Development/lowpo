@@ -2,7 +2,8 @@
 // becomes an object, a node without one an empty, and nodes below a node its children. Files written by Lowpo say in
 // `extras.lowpo` which nodes are groups, which only carry the mesh of the node above, and what else a node cannot hold.
 import { Euler, Matrix4, Quaternion, Vector3, type Mesh, type Object3D } from 'three';
-import { emptyDisplays, type EmptyDisplay, type ImportHierarchy, type ImportedScene, type Transform, type Vec3 } from '../core/types';
+import { ANCHOR_META } from '../core/anchors';
+import { emptyDisplays,type EmptyDisplay, type ImportHierarchy, type ImportedScene, type Transform, type Vec3 } from '../core/types';
 import type { Rig, RigArmature } from './gltfSkinRead';
 import { decomposeMatrix, roundedTransform, type TreeWalk } from './threeImport';
 import { transformMatrix } from './scene';
@@ -233,6 +234,7 @@ export function walkObjects(json: Json, indexOf: (node: Object3D) => number | un
             material: null,
             group: ownGroup,
             empty,
+            ...(note.anchor === true ? { meta: { [ANCHOR_META]: true } } : {}),
           },
           parent,
         );

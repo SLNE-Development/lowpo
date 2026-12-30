@@ -842,8 +842,10 @@ export interface ViewportService {
 }
 
 /** `json` is a Minecraft Java block/item model (Minecraft documents only; see core/minecraft/javaExport.ts). */
-export const exportFormats = ['glb', 'gltf', 'obj', 'stl', 'ply', 'usdz', 'json'] as const;
+export const exportFormats = ['glb', 'gltf', 'fbx', 'obj', 'stl', 'ply', 'usdz', 'json'] as const;
 export type ExportFormat = (typeof exportFormats)[number];
+/** The formats that hold nodes with parents and empties, skeletons and clips. */
+export const isSceneFormat = (format: ExportFormat): boolean => format === 'glb' || format === 'gltf' || format === 'fbx';
 
 /** `lowpo` is a project file whose content is merged into the document; `import.file` reads it itself, without the import service. */
 export const importFormats = ['glb', 'gltf', 'obj', 'stl', 'ply', 'fbx', 'lowpo'] as const;
@@ -856,7 +858,7 @@ export interface ExportResult {
   /** OBJ only: the material library, to be written next to the .obj as `mtlName`. */
   mtl?: string;
   mtlName?: string;
-  /** OBJ only: the texture images the .mtl refers to, to be written next to it. */
+  /** The texture images to be written next to the file: those the .mtl of an OBJ refers to, or an FBX with `textures: 'files'`. */
   files?: { name: string; base64: string }[];
   /** What the file could not hold, e.g. an animation in a format that has none. Absent = nothing to report. */
   warnings?: string[];
@@ -872,8 +874,12 @@ export interface ExportService {
    * (unless `animations` is false; default true) as one glTF animation per clip in the order of the clips, or per clip
    * of `clips` (ids or names, core/clips.ts; default all). Hidden objects that a key shows are written too: for that the exporter
    * resolves `source` again, so `state` must be exactly `flattenAssets(source)` (or `source` itself) whenever `source` is given.
+   * FBX files are the same in all of this. `textures` (FBX): images inside the file (`embed`, the default) or next to it (`files`).
    */
-  export(state: DocState, opts: { format: ExportFormat; ids?: readonly string[]; name?: string; source?: DocState; sourceIds?: readonly string[]; animations?: boolean; clips?: readonly string[] }): Promise<ExportResult>;
+  export(
+    state: DocState,
+    opts: { format: ExportFormat; ids?: readonly string[]; name?: string; source?: DocState; sourceIds?: readonly string[]; animations?: boolean; clips?: readonly string[]; textures?: 'embed' | 'files' },
+  ): Promise<ExportResult>;
 }
 
 /** What an importer read from a file: plain data that `import.file` adds to the document. Indices refer to the arrays here. */

@@ -136,7 +136,7 @@ export function animationNotWritten(source: DocState, format: ExportFormat): str
   if (!animation) return null;
   const sets = source.order.some((id) => Object.keys(source.objects[id]?.instances?.tracks ?? {}).length > 0);
   if (Object.keys(animation.tracks).length === 0 && animation.camera.length === 0 && !animation.bones && !sets) return null;
-  return `${format.toUpperCase()} files cannot hold an animation: the objects are written as they are in the document, not as they move (glb and gltf contain the animation).`;
+  return `${format.toUpperCase()} files cannot hold an animation: the objects are written as they are in the document, not as they move (glb, gltf and fbx contain the animation).`;
 }
 
 // ---------------------------------------------------------------------------------------------------------

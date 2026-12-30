@@ -96,6 +96,18 @@ describe('opening a model of a game project', () => {
     expect((await save('S:/game/x.lowpo')).exports).toBeUndefined();
   });
 
+  it('never replaces the FBX of another program', async () => {
+    // The same file with another creator (same length, so that all offsets stay right).
+    await execute('scene.add_primitive', { type: 'cube', name: 'Plain' });
+    const { base64 } = (await execute('export.file', { format: 'fbx', name: 'other' })) as { base64: string };
+    const other = Uint8Array.from(Buffer.from(Buffer.from(base64, 'base64').toString('latin1').replaceAll('Lowpo', 'Other'), 'latin1'));
+    await disk.files.writeBytes(`${FOLDER}other.fbx`, other);
+    await openModelForEditing(`${FOLDER}other.fbx`);
+    expect(active().state.order).toHaveLength(1);
+    expect(active().state.exportOnSave).toBeUndefined();
+    expect(notes.at(-1)).toContain('other.fbx');
+  });
+
   it('knows the kinds of files', () => {
     expect(['a.FBX', 'a.obj', 'a.glb', 'a.gltf'].every(isEditableModel)).toBe(true);
     expect(isEditableModel('a.lowpo') || isEditableModel('a.stl')).toBe(false);

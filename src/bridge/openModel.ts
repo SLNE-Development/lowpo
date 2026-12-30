@@ -29,6 +29,9 @@ const writes = (doc: Doc, path: string): boolean =>
 /** What an engine reads best goes out as it came in; FBX with the names and textures that Unity wants. */
 const targetFor = (path: string): ExportTarget => ({ path, ...(fileExtension(path) === 'fbx' ? { preset: 'unity' as const } : {}) });
 
+/** The header of an FBX file names its creator. */
+const writtenByLowpo = (bytes: Uint8Array): boolean => new TextDecoder('latin1').decode(bytes.subarray(0, 4096)).includes('Lowpo');
+
 export async function openModelForEditing(given: string): Promise<void> {
   const path = given.replace(/\\/g, '/');
   const name = path.replace(/^.*\//, '');
@@ -56,6 +59,8 @@ export async function openModelForEditing(given: string): Promise<void> {
   }
 
   const { state, warnings } = await loadModel(services, path, 'faces');
+  // The importer does not tell of everything it leaves out of the FBX of another program (empties, vertex colours, ...).
+  if (fileExtension(path) === 'fbx' && !writtenByLowpo(await files.readBytes(path))) warnings.unshift(t.foreignFbx);
   const complete = warnings.length === 0;
   const doc = createDoc(fileStem(path), complete ? { ...state, exportOnSave: [targetFor(path)] } : state);
   await execute('document.load', { json: serializeProject(doc), name: doc.name });

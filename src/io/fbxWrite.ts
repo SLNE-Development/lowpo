@@ -19,7 +19,7 @@ import { FBX_VERSION, encodeFbx, fbx, type FbxRecord, type FbxValue } from './fb
 import type { LowpoNode, NodePlan } from './gltfNodes';
 import { planExport, writeClips, type GltfOptions } from './gltfWrite';
 import { sanitizeFileName, uniqueFileName } from './names';
-import { bakeMesh, fallbackMaterial, hexToRgb, transformMatrix, type ExportItem } from './scene';
+import { bakeMesh, fallbackMaterial, hexToRgb, srgbToLinear, transformMatrix, type ExportItem } from './scene';
 
 export interface FbxOptions extends GltfOptions {
   /** File name without extension: the texture images are named after it. */
@@ -58,6 +58,9 @@ const lowpoProperty = (note: unknown) => property('lowpo', 'KString', '', 'U', J
 
 /** Without the noise of the conversion. */
 const tidy = (v: number) => Number(v.toFixed(10)) || 0;
+
+/** FBX does not say how colours are meant; Unity (in a linear project) and Blender read linear light. */
+const linearOf = (hex: string) => hexToRgb(hex).map((c) => tidy(srgbToLinear(c)));
 
 /** FBX Euler angles (degrees) of a rotation. */
 function eulerOf(q: Quaternion): Vec3 {
@@ -356,10 +359,10 @@ export function writeFbx(state: DocState, items: readonly ExportItem[], options:
         fbx.node('ShadingModel', ['Phong']),
         fbx.node('MultiLayer', [fbx.int(0)]),
         properties(
-          color('EmissiveColor', hexToRgb(material.emissive)),
+          color('EmissiveColor', linearOf(material.emissive)),
           number('EmissiveFactor', material.emissiveStrength),
           color('AmbientColor', [0, 0, 0]),
-          color('DiffuseColor', hexToRgb(material.baseColor)),
+          color('DiffuseColor', linearOf(material.baseColor)),
           number('DiffuseFactor', 1),
           color('TransparentColor', [1, 1, 1]),
           number('TransparencyFactor', 1 - opacity),

@@ -146,6 +146,10 @@ describe('scenes in FBX files', () => {
     // Another application sees both materials on one mesh.
     const loaded = meshes(parse(file.base64)).map((mesh) => mesh.material);
     expect(loaded.filter((m) => Array.isArray(m) && m.length === 2)).toHaveLength(1);
+    // Colours are linear light in the file, as Unity and Blender read them: 0x12, 0xab, 0x34 in sRGB.
+    const colorOf = (record: any) => childOf(record, 'Properties70')!.children.find((p) => p.props[0].value === 'DiffuseColor')!.props.slice(4).map((p) => Math.round(Number(p.value) * 1e4) / 1e4);
+    const lack = decodeFbx(fromBase64(file.base64)).find((r) => r.name === 'Objects')!.children.find((r) => r.name === 'Material' && String(r.props[1].value).startsWith('Lack'));
+    expect(colorOf(lack)).toEqual([0.006, 0.4072, 0.0343]);
 
     app = createAppState();
     const result = await run('import.file', { format: 'fbx', name: 'door.fbx', base64: file.base64 });

@@ -1,6 +1,6 @@
 // STL and FBX import through three's loaders.
 import { Group, Loader, LoadingManager, Mesh, Texture as ThreeTexture } from 'three';
-import type { BufferGeometry, Color, Material as ThreeMaterial, Object3D } from 'three';
+import type { BufferGeometry, Color, Material as ThreeMaterial, Object3D, SkinnedMesh } from 'three';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 import { defaultMaterial, withoutAlphaDefaults } from '../core/materials';
@@ -231,8 +231,10 @@ export async function readFbx(bytes: Uint8Array<ArrayBuffer>, name: string, hier
   const tree = notes
     ? convertTree(indexOf(root) === undefined ? root : scene, { ...options, name: nameOf }, readsObjects(notes.json, hierarchy) ? walkObjects(notes.json, indexOf) : undefined)
     : convertTree(scene, options);
-  if (notes && notes.bones > 0) warnings.push('The skeleton of the FBX file was not imported: its meshes are in their rest shape (glb and gltf files bring armatures and weights back)');
-  if (notes && notes.clips > 0) warnings.push('The animations of the FBX file were not imported');
+  let skinned = false;
+  root.traverse((node) => (skinned ||= (node as SkinnedMesh).isSkinnedMesh === true));
+  if (notes ? notes.bones > 0 : skinned) warnings.push('The skeleton of the FBX file was not imported: its meshes are in their rest shape (glb and gltf files bring armatures and weights back)');
+  if (notes ? notes.clips > 0 : root.animations.some((clip) => clip.tracks.length > 0)) warnings.push('The animations of the FBX file were not imported');
   if (tree.dropped > 0) warnings.push(`Dropped ${tree.dropped} degenerate triangle(s)`);
   return { objects: tree.objects, groups: tree.groups, materials, textures, warnings };
 }

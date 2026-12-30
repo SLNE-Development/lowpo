@@ -94,6 +94,11 @@ export function forUnity(state: DocState, format: ExportFormat, options: { ids?:
   if (mirrored.length > 0) out.warnings.push(`Mirrored with a negative scale, which Unity cannot batch and colliders do not like (scene.apply_transform bakes it in): ${named(mirrored)}.`);
   const stretched = exported.filter((o) => !isUniformScale(o.transform.scale) && childrenOf(state, o.id).length > 0);
   if (stretched.length > 0 && format !== 'obj') out.warnings.push(`Stretched parents (their scale is written on a mesh node below the object): ${named(stretched)}.`);
+  const used = new Set(exported.filter(solid).flatMap((o) => [o.materialId, ...(o.mesh.faceMaterials ?? [])]));
+  const unread = Object.values(state.materials).filter((m) => used.has(m.id) && (m.maps.roughness !== undefined || m.maps.metallic !== undefined));
+  if (unread.length > 0 && format === 'fbx') {
+    out.warnings.push(`Unity's FBX importer ignores roughness and metallic images (URP wants them combined in one mask); only the plain values arrive: ${unread.slice(0, 5).map((m) => `"${m.name}"`).join(', ')}${unread.length > 5 ? ` and ${unread.length - 5} more` : ''}.`);
+  }
   if (format === 'glb' || format === 'gltf') out.warnings.push('Unity reads glTF only with a package such as glTFast (com.unity.cloud.gltfast); use fbx for the built-in importer.');
   if (format === 'obj') out.warnings.push('OBJ has no pivots, parents or empties: all objects have their origin at 0, 0, 0 in Unity and anchors are only comments; use fbx to keep them.');
   if (format === 'stl' || format === 'ply' || format === 'usdz') out.warnings.push(`Unity cannot read .${format} files by itself; use fbx.`);

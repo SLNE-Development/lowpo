@@ -393,6 +393,7 @@ const others = ids(`
   history.rollback_transaction
   import.file
   instances.add instances.list instances.select instances.set instances.remove instances.paint
+  image.capture image.contact_sheet image.findings image.turntable image.flicker_test view.set_culling
   instances.evaluate instances.add_motion instances.clear_animation
   job.status job.cancel
   jobs.list jobs.clear_finished

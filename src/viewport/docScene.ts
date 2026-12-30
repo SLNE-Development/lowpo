@@ -1,13 +1,18 @@
 import {
   Box3,
+  BackSide,
   Color,
   DirectionalLight,
+  DoubleSide,
+  FrontSide,
   Group,
   HemisphereLight,
   InstancedMesh,
+  type Intersection,
   LineSegments,
   MathUtils,
   Mesh,
+  type Raycaster,
   Scene,
   type Object3D,
   Sphere,
@@ -15,7 +20,7 @@ import {
   type Camera,
   type Line2NodeMaterial,
   type LineBasicMaterial,
-  type MeshStandardMaterial,
+  MeshStandardMaterial,
   type OrthographicCamera,
   PerspectiveCamera,
   type WebGPURenderer,
@@ -26,7 +31,7 @@ import { shadingOf, type NormalShading } from '../core/mesh/normals';
 import { evaluateObject } from '../core/modifiers/evaluate';
 import { isMarker } from '../core/rig/model';
 import { posedMesh } from '../core/rig/skinning';
-import type { AppState, Armature, DocState, InstanceSet, PolyMesh, SceneObject, Shading, Transform } from '../core/types';
+import type { AppState, Armature, Culling, DocState, InstanceSet, PolyMesh, SceneObject, Shading, Transform } from '../core/types';
 import { armatureMarker } from './bones';
 import { addFaceMaterialGroups, addPartGroups,createInstancedMesh, instanceLocalBox, selectionTint, tintInstances, updateInstances, worldBoxOf } from './instancing';
 import { EditView, selectedVertices, type EditMaterials } from './editMesh';
@@ -59,6 +64,8 @@ export interface Entry {
   outline: LineSegments2 | null;
   /** Thin lines along borders and creases, shown in x-ray screenshots only. Built on first use. */
   creases: LineSegments | null;
+  /** The same faces in red, drawn from behind only (`culling: 'red'`). Built on first use. */
+  backs: Mesh | null;
   /**
    * Set while the object is being edited: it then shows its base mesh with the edit overlays, and
    * `geometry` (the modifier result) is hidden and not kept up to date.
@@ -88,6 +95,33 @@ export interface SceneLooks {
 
 /** How much of a surface shows in an x-ray screenshot; low enough that several layers still let the innermost through. */
 const XRAY_OPACITY = 0.3;
+
+let redBacks: MeshStandardMaterial | null = null;
+
+/** The red of back faces, bright enough to be seen in any light; a little behind the surfaces, so that a front face at the same place wins. */
+function backMaterial(): MeshStandardMaterial {
+  return (redBacks ??= new MeshStandardMaterial({ color: '#e0201b', emissive: '#e0201b', emissiveIntensity: 0.45, roughness: 1, metalness: 0, side: BackSide, fog: false, polygonOffset: true, polygonOffsetFactor: 1.5, polygonOffsetUnits: 4 }));
+}
+
+/** Lets a mesh whose materials draw the front only be hit from behind too: its red back faces can be clicked. */
+function raycastBothSides(this: Mesh, raycaster: Raycaster, hits: Intersection[]): void {
+  const materials = Array.isArray(this.material) ? this.material : [this.material];
+  const sides = materials.map((material) => material.side);
+  for (const material of materials) material.side = DoubleSide;
+  try {
+    (Object.getPrototypeOf(this) as Mesh).raycast.call(this, raycaster, hits);
+  } finally {
+    materials.forEach((material, i) => (material.side = sides[i]));
+  }
+}
+
+/** Sets which sides a material draws (red back faces are drawn apart); the material is compiled again only when that changes. */
+export function applyCulling(material: MeshStandardMaterial, culling: Culling | undefined): void {
+  const side = culling === 'back' || culling === 'red' ? FrontSide : DoubleSide;
+  if (material.side === side) return;
+  material.side = side;
+  material.needsUpdate = true;
+}
 
 export function boxCorners(box: Box3): Vector3[] {
   return [0, 1, 2, 3, 4, 5, 6, 7].map((i) => new Vector3(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z));
@@ -248,6 +282,8 @@ export class DocScene {
 
     const edit = state.edit;
     const selected = new Set(state.selection);
+    // Shared by every scene, like the surfaces below: each sync sets them up for its own look.
+    for (const material of [...looks.clay, looks.clayDim]) applyCulling(material, app.culling);
     for (const id of state.order) {
       const obj = state.objects[id];
       const entry = this.entries.get(id) ?? this.createEntry(state, obj);
@@ -267,6 +303,7 @@ export class DocScene {
         entry.solid.visible = false;
         if (entry.wire) entry.wire.visible = false;
         if (entry.outline) entry.outline.visible = false;
+        this.syncBacks(entry, app.culling);
         continue;
       }
 
@@ -286,8 +323,54 @@ export class DocScene {
       // Instance sets draw with one instanced mesh.
       if (obj.instances) this.syncInstances(entry, obj.instances);
       this.applyLook(entry, app.shading, highlight, edit !== null, surface);
+      if (surface) for (const material of Array.isArray(surface) ? surface : [surface]) applyCulling(material, app.culling);
+      this.syncBacks(entry, app.culling);
     }
     this.version++;
+  }
+
+  /** Sets the sides that the materials in use draw, without a sync. */
+  setCulling(culling: Culling | undefined): void {
+    for (const { solid } of this.entries.values()) for (const material of Array.isArray(solid.material) ? solid.material : [solid.material]) applyCulling(material as MeshStandardMaterial, culling);
+    for (const material of [...this.looks.clay, this.looks.clayDim]) applyCulling(material, culling);
+  }
+
+  /** Shows or hides the red back faces of an entry, with the geometry (and the instances) it is drawn with now. */
+  private syncBacks(entry: Entry, culling: Culling | undefined): void {
+    const source = entry.edit?.solid ?? entry.solid;
+    for (const mesh of [entry.solid, source]) if (Object.hasOwn(mesh, 'raycast')) delete (mesh as Partial<Mesh>).raycast;
+    if (culling !== 'red' || isMarker(entry.obj) || !source.visible) {
+      if (entry.backs) entry.backs.visible = false;
+      return;
+    }
+    source.raycast = raycastBothSides;
+    const instanced = source instanceof InstancedMesh ? source : null;
+    const old = entry.backs;
+    // An instanced copy shares the matrices of its source, so it goes with them.
+    if (old && (instanced ? !(old instanceof InstancedMesh) || old.instanceMatrix !== instanced.instanceMatrix : old instanceof InstancedMesh)) {
+      releaseObjects(old);
+      entry.group.remove(old);
+      entry.backs = null;
+    }
+    if (!entry.backs) {
+      let backs: Mesh;
+      if (instanced) {
+        const copy = new InstancedMesh(source.geometry, backMaterial(), instanced.instanceMatrix.count);
+        copy.instanceMatrix = instanced.instanceMatrix;
+        backs = copy;
+      } else backs = new Mesh(source.geometry, backMaterial());
+      // Moves with drags of the mesh being edited, whose bounds are not kept up to date.
+      backs.frustumCulled = false;
+      backs.raycast = () => {};
+      entry.group.add(backs);
+      entry.backs = backs;
+    }
+    entry.backs.geometry = source.geometry;
+    // Faces that are not drawn (disabled ones of a cuboid element) have no back either.
+    const own = source.material;
+    entry.backs.material = Array.isArray(own) ? own.map((m) => (m.visible ? backMaterial() : m)) : backMaterial();
+    if (instanced) (entry.backs as InstancedMesh).count = instanced.count;
+    entry.backs.visible = true;
   }
 
   /**
@@ -425,7 +508,7 @@ export class DocScene {
     solid.receiveShadow = true;
     group.add(solid);
     this.content.add(group);
-    const entry: Entry = { obj, geometry, group, solid, wire: null, outline: null, creases: null, edit: null };
+    const entry: Entry = { obj, geometry, group, solid, wire: null, outline: null, creases: null, backs: null, edit: null };
     this.entries.set(obj.id, entry);
     return entry;
   }
@@ -451,6 +534,7 @@ export class DocScene {
     this.looks.geometries.release(entry.geometry);
     entry.geometry = next;
     entry.solid.geometry = next.solid;
+    if (entry.backs) entry.backs.geometry = next.solid;
     // An instanced mesh recomputes the bounds of its instances for the new shape.
     this.instanceSets.delete(entry);
     // Edge objects are rebuilt lazily by applyLook.

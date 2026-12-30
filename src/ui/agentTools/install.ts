@@ -52,7 +52,7 @@ export function installAgentTools(): void {
       }
       case 'gallery':
         // Core names its galleries in English; the survey is shown under the dialog's own title.
-        showGallery(event.title === 'Survey' ? getT().agentTools.survey.title : event.title, event.images);
+        showGallery(event.title === 'Survey' ? getT().agentTools.survey.title : event.title, event.images, !event.quiet);
         break;
       case 'check':
         setCheckResult(event.documentId, event.findings, event.total);

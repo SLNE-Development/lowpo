@@ -330,11 +330,11 @@ fn render_image_checks_the_path_and_forwards_the_rest() {
 
   // Without a path the picture comes back and nothing is written.
   let mock = Mock::with(reply);
-  let mut output = call(&mock, "render_image", json!({ "width": 64, "sun": { "elevation": 30 }, "documentId": "doc2" }));
+  let mut output = call(&mock, "render_image", json!({ "width": 64, "culling": "back", "sun": { "elevation": 30 }, "documentId": "doc2" }));
   assert!(!output.is_error, "{}", output.value);
   assert_eq!(take_image(&mut output.value), Some(("AQIDBA==".to_string(), "image/png".to_string())));
   assert_eq!(output.value, json!({ "rendered": true, "width": 64, "height": 32, "samples": 8, "seconds": 1.5, "converged": true }));
-  assert_eq!(params_of(&mock, "render.image"), json!({ "width": 64, "sun": { "elevation": 30 }, "documentId": "doc2" }));
+  assert_eq!(params_of(&mock, "render.image"), json!({ "width": 64, "culling": "back", "sun": { "elevation": 30 }, "documentId": "doc2" }));
 
   // With a path the file is written (folders created), the format follows the extension and the picture still comes back.
   let mock = Mock::with(reply);

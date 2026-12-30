@@ -41,6 +41,15 @@ import {
   Shapes,
   Square,
   Torus,
+  ChartNoAxesColumnIncreasing,
+  Cuboid,
+  Dome,
+  DoorOpen,
+  Pill,
+  Pyramid,
+  Shell,
+  TrendingUp,
+  TriangleRight,
   type LucideIcon,
 } from 'lucide-react';
 import type { PrimitiveType } from '../core/mesh/primitives';
@@ -57,6 +66,17 @@ export const primitiveIcons: Record<PrimitiveType, LucideIcon> = {
   cone: Cone,
   torus: Torus,
   arc: Rainbow,
+  rounded_cube: Cuboid,
+  capsule: Pill,
+  hemisphere: Dome,
+  wedge: TriangleRight,
+  pyramid: Pyramid,
+  pipe: CircleDot,
+  grid: Grid3x3,
+  stairs: ChartNoAxesColumnIncreasing,
+  ramp: TrendingUp,
+  spiral_stairs: Shell,
+  arch: DoorOpen,
 };
 
 export const toolIcons: Record<Tool, LucideIcon> = {

@@ -3,6 +3,7 @@ import { agentToolCommandTitles, agentToolsEn } from './agentTools';
 import type { Dictionary, HintPart } from './de';
 import { clipsEn } from './clips.en';
 import { parentingEn } from './parenting.en';
+import { morePrimitiveParamsEn, morePrimitivesEn } from './profiles.en';
 import { rigEn } from './rig.en';
 import { settingsEn } from './settings.en';
 import { shortcutsEn } from './shortcuts.en';
@@ -279,6 +280,7 @@ export const en: Dictionary = {
     cone: 'Cone',
     torus: 'Torus',
     arc: 'Arc',
+    ...morePrimitivesEn,
   },
 
   shapes: {
@@ -640,6 +642,7 @@ export const en: Dictionary = {
       bold: 'Bold',
       italic: 'Italic',
       text: 'Text',
+      ...morePrimitiveParamsEn,
     },
     values: {
       center: 'Center',

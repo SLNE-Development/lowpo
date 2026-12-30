@@ -415,7 +415,7 @@ const others = ids(`
   job.status job.cancel
   jobs.list jobs.clear_finished
   lod.generate collider.generate
-  nature.rock nature.tree nature.plant shape_key.list
+  nature.rock nature.tree nature.plant shape_key.list shape_key.set_key shape_key.delete_keys
   material.import material.create material.update material.delete material.duplicate material.assign
   material.replace material.list
   mesh.select mesh.select_all mesh.select_none mesh.select_invert mesh.select_linked mesh.select_more

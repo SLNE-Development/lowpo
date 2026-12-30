@@ -1,8 +1,9 @@
 // Shape keys as glTF morph targets: written files are loaded with three's GLTFLoader, as another application would, and
 // imported again.
-import type { Mesh, Object3D } from 'three';
+import { AnimationMixer, LoopOnce, type Mesh, type Object3D } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { animatedState } from '../core/animation';
 import { commandsById } from '../core/commands';
 import { runCommand, type CommandContext } from '../core/commands/registry';
 import { shapedMesh } from '../core/mesh/shapeKeys';
@@ -101,6 +102,30 @@ describe('morph targets', () => {
     app = createAppState();
     await run('import.file', { format: 'glb', base64, name: 'Kopf.glb' });
     for (const obj of Object.values(state().objects)) if (obj.mesh.faces.length > 0) expect(obj.mesh.shapes).toHaveLength(2);
+  });
+
+  it('are animated as weights', async () => {
+    const id = await head();
+    await run('anim.set_range', { fps: 10, frameCount: 20 });
+    await run('shape_key.set_key', { id, frame: 0, values: { Blinzeln: 0 }, interpolation: 'smooth' });
+    await run('shape_key.set_key', { id, frame: 10, values: { Blinzeln: 1 }, interpolation: 'step' });
+    await run('shape_key.set_key', { id, frame: 15, values: { Blinzeln: 0.5 } });
+    const { base64 } = await run('export.file', { format: 'glb' });
+    const gltf = await new GLTFLoader().parseAsync(fromBase64(base64).buffer as ArrayBuffer, '');
+    const mixer = new AnimationMixer(gltf.scene);
+    const action = mixer.clipAction(gltf.animations[0]);
+    action.setLoop(LoopOnce, 1);
+    action.clampWhenFinished = true;
+    action.play();
+    let mesh!: Mesh;
+    gltf.scene.traverse((node: Object3D) => {
+      if ((node as Mesh).isMesh) mesh = node as Mesh;
+    });
+    for (const frame of [0, 3, 5, 8, 10, 13, 15, 19]) {
+      mixer.setTime(frame / 10);
+      const expected = animatedState(state(), frame).objects[id].mesh.shapes!.map((s) => s.value);
+      mesh.morphTargetInfluences!.forEach((v, i) => expect(v).toBeCloseTo(expected[i], 4));
+    }
   });
 
   it('go together with a skin', async () => {

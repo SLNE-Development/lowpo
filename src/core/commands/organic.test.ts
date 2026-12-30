@@ -1,4 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { animatedState } from '../animation';
 import { looseParts } from '../mesh/decimate';
 import { pickFaces } from '../mesh/faceMaterials';
 import { boundingBox } from '../mesh/polymesh';
@@ -257,6 +258,34 @@ describe('shape keys', () => {
     const key = meshOf(id).shapes![0];
     expect(key.offsets).toHaveLength(meshOf(id).positions.length);
     expect(Math.max(...key.offsets)).toBeCloseTo(0.5, 1);
+  });
+});
+
+describe('keyframes of shape keys', () => {
+  it('are evaluated, saved, shifted, renamed and removed', async () => {
+    const id = await add(plate(2));
+    for (const name of ['A', 'B']) await run('shape_key.add', { id, name, offsets: [{ vertex: 0, offset: [0, 1, 0] }] });
+    await run('shape_key.set_key', { id, frame: 0, values: { A: 0 }, interpolation: 'linear' });
+    await run('shape_key.set_key', { id, frame: 10, values: { A: 1 } });
+    const y = (frame: number) => evaluateObject(animatedState(state(), frame), id).mesh.positions[1];
+    // Also backwards, so that nothing of a frame shown before is left over.
+    for (const [frame, expected] of [[0, 0], [5, 0.5], [10, 1], [50, 1], [2.5, 0.25], [0, 0]]) expect(y(frame)).toBeCloseTo(expected, 9);
+    expect(animatedState(state(), 5).objects[id]).toBe(animatedState(state(), 5).objects[id]);
+    expect(state().objects[id].mesh.shapes![0].value).toBe(0);
+    for (const compact of [false, true]) expect(parseProject(serializeProject(activeDoc(app), { compact })).state.animation!.tracks).toEqual(state().animation!.tracks);
+
+    await run('anim.shift_keys', { ids: [id], delta: 5 });
+    expect(y(10)).toBeCloseTo(0.5, 9);
+    expect(await run('anim.get', { ids: [id] })).toMatchObject({ keyCount: 2, lastKeyFrame: 15, objects: [{ channels: { shapes: { A: { count: 2 } } } }] });
+    await run('shape_key.rename', { id, name: 'A', newName: 'C' });
+    expect(y(10)).toBeCloseTo(0.5, 9);
+    await run('shape_key.set_key', { id, frame: 3 });
+    await run('shape_key.delete_keys', { id, frame: 3 });
+    await expect(run('shape_key.delete_keys', { id, names: ['B'] })).rejects.toThrow(/no such keyframes/);
+    await run('shape_key.delete', { id, names: ['C'] });
+    expect(state().animation!.tracks[id]).toBeUndefined();
+    await run('history.undo');
+    expect(y(10)).toBeCloseTo(0.5, 9);
   });
 });
 

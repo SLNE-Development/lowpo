@@ -490,6 +490,8 @@ export interface ObjectTrack {
   readonly rotation?: readonly Key<Vec3>[];
   readonly scale?: readonly Key<Vec3>[];
   readonly visible?: readonly Key<boolean>[];
+  /** The values of shape keys of the mesh by name; before its first key the first value holds. Only on objects. */
+  readonly shapes?: Readonly<Record<string, readonly Key<number>[]>>;
   /**
    * Per channel: what applies BEFORE its first key. true = the first key's value holds; false = the
    * object's static value. Absent: true for position / rotation / scale, false for visible (core/animation.ts).

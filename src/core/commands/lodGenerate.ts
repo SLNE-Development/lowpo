@@ -161,7 +161,7 @@ function withLevels(state: DocState, { sources, levels }: Built, visible: boolea
       // Shown from the start on, whatever the visibility keys of the original do.
       const { visible: keys, ...track } = tracks[from];
       if (visible && keys) tracks[to] = tracks[from];
-      else if (track.position || track.rotation || track.scale) tracks[to] = track;
+      else if (track.position || track.rotation || track.scale || track.shapes)tracks[to] = track;
     }
     return { ...animation, tracks };
   });

@@ -36,6 +36,7 @@ import { inheritsScale, localOf, moveChild, parentedIds, parentOf, same3 } from 
 import { withAnimatedInstanceSets } from './instances/animate';
 import { instanceKeyCount } from './instances/model';
 import { objectIndex } from './objectIndex';
+import { MAX_SHAPE_VALUE, withShapeValues } from './mesh/shapeKeys';
 import { localizeWorldOffsets } from './modifiers/worldOffsets';
 import { own } from './state';
 import { keyInterpolations } from './types';
@@ -380,9 +381,54 @@ export function animatedState(state: DocState, frame: number): DocState {
   // Single instances of instance sets have tracks of their own (core/instances).
   objects = withAnimatedInstanceSets(state, objects, frame);
   objects = withAnimatedBones(state, objects, frame, before);
+  objects = withAnimatedShapes(state, objects, ids, frame, before);
   const result = objects ? { ...state, objects } : state;
   lastResult.set(state, { frame, result });
   return result;
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Shape keys
+
+/** The keyed shape values of a track at a (possibly fractional) frame, by name. */
+export function shapeValuesAt(track: ObjectTrack, frame: number): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [name, keys] of Object.entries(track.shapes ?? {})) {
+    if (keys.length === 0) continue;
+    locate(keys, frame);
+    const a = keys[atIndex].value;
+    out[name] = atProgress === 0 ? a : a + (keys[atIndex + 1].value - a) * atProgress;
+  }
+  return out;
+}
+
+/** The key lists of the shape values of a track. */
+export const shapeKeyLists = (track: ObjectTrack): (readonly Key<number>[])[] => Object.values(track.shapes ?? {});
+
+/** `{ shapes }` with every key list changed, to be spread into a track; nothing without shape values. */
+export function mapShapeKeys(track: ObjectTrack, change: (keys: readonly Key<number>[], name: string) => readonly Key<number>[]): Pick<ObjectTrack, 'shapes'> {
+  return track.shapes ? { shapes: Object.fromEntries(Object.entries(track.shapes).map(([name, keys]) => [name, change(keys, name)])) } : {};
+}
+
+/** `objects` with the meshes of the animated shape values at `frame`; as for bones, what did not change since the previous call keeps its reference. */
+function withAnimatedShapes(state: DocState, objects: Record<string, SceneObject> | null, ids: readonly string[], frame: number, before: Record<string, SceneObject> | null): Record<string, SceneObject> | null {
+  const tracks = state.animation!.tracks;
+  let out = objects;
+  for (const id of ids) {
+    if (!tracks[id].shapes) continue;
+    const stat = state.objects[id];
+    if (stat === undefined || stat.id !== id || !stat.mesh.shapes) continue;
+    const obj = (out ?? state.objects)[id];
+    // Always from the STATIC mesh: `obj` may be a resting object of the previous call, shown at another frame.
+    let mesh = withShapeValues(stat.mesh, shapeValuesAt(tracks[id], frame));
+    const previous = before ? before[id] : undefined;
+    if (mesh !== stat.mesh && previous?.mesh.shapes && mesh.shapes!.every((s, i) => previous.mesh.shapes![i]?.value === s.value)) mesh = previous.mesh;
+    if (mesh === obj.mesh) continue;
+    out ??= { ...state.objects };
+    const rest = previous && previous.mesh === mesh && previous.transform === obj.transform && previous.visible === obj.visible && previous.modifiers === obj.modifiers && previous.instances === obj.instances;
+    out[id] = rest ? previous : { ...obj, mesh };
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -485,7 +531,8 @@ export function cameraAt(animation: Animation | undefined, frame: number): Camer
 // Summaries
 
 function trackKeyCount(track: ObjectTrack): number {
-  return (track.position?.length ?? 0) + (track.rotation?.length ?? 0) + (track.scale?.length ?? 0) + (track.visible?.length ?? 0);
+  const shapes = track.shapes ? shapeKeyLists(track).reduce((n, keys) => n + keys.length, 0) : 0;
+  return (track.position?.length ?? 0) + (track.rotation?.length ?? 0) + (track.scale?.length ?? 0) + (track.visible?.length ?? 0) + shapes;
 }
 
 /** Number of keys in the whole animation (all channels of all objects, all bones plus the camera keys). */
@@ -549,7 +596,10 @@ export function animationSummary(state: DocState) {
     first = Math.min(first, keys[0].frame);
     last = Math.max(last, keys[keys.length - 1].frame);
   };
-  for (const track of Object.values(animation.tracks)) for (const channel of animationChannels) see(track[channel]);
+  for (const track of Object.values(animation.tracks)) {
+    for (const channel of animationChannels) see(track[channel]);
+    shapeKeyLists(track).forEach(see);
+  }
   let animatedBones = 0;
   if (animation.bones) {
     for (const tracks of Object.values(animation.bones)) {
@@ -603,8 +653,10 @@ export function clampFrameRange<R extends { readonly from: number; readonly to: 
 
 /** The track without empty channels (and `holdBefore` only for channels that have keys), or null if no channel has a key. */
 function cleanTrack(track: ObjectTrack): ObjectTrack | null {
-  const clean: { -readonly [C in AnimationChannel]?: ObjectTrack[C] } & { holdBefore?: Partial<Record<AnimationChannel, boolean>> } = {};
-  let any = false;
+  const clean: { -readonly [C in AnimationChannel]?: ObjectTrack[C] } & { shapes?: ObjectTrack['shapes']; holdBefore?: Partial<Record<AnimationChannel, boolean>> } = {};
+  const shapes = Object.entries(track.shapes ?? {}).filter(([, keys]) => keys.length > 0);
+  if (shapes.length > 0) clean.shapes = shapes.length === Object.keys(track.shapes!).length ? track.shapes : Object.fromEntries(shapes);
+  let any = shapes.length > 0;
   let hold: Partial<Record<AnimationChannel, boolean>> | null = null;
   for (const channel of animationChannels) {
     const keys = track[channel];
@@ -800,6 +852,7 @@ export const animationSchema = z.object({
         rotation: z.array(keyOf(vec3)).optional(),
         scale: z.array(keyOf(scaleValue)).optional(),
         visible: z.array(keyOf(z.boolean())).optional(),
+        shapes: z.record(z.string(), z.array(keyOf(z.number().min(-MAX_SHAPE_VALUE).max(MAX_SHAPE_VALUE)))).optional(),
         holdBefore: holdBeforeSchema,
       }),
     )
@@ -873,6 +926,7 @@ export function repairAnimation(parsed: z.infer<typeof animationSchema>, objects
       ...(track.rotation ? { rotation: tidyKeys(track.rotation) } : {}),
       ...(track.scale ? { scale: tidyKeys(track.scale) } : {}),
       ...(visible ? { visible } : {}),
+      ...mapShapeKeys(track, tidyKeys),
       ...(track.holdBefore ? { holdBefore: track.holdBefore } : {}),
     });
     if (clean) tracks[id] = clean;

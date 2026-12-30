@@ -136,8 +136,10 @@ export async function buildThreeScene(state: DocState, items: readonly ExportIte
       return result;
     };
 
-    const materials = new Map<Material, MeshStandardMaterial>();
-    const materialOf = async (material: Material, pixelated = false) => {
+    const plainMaterials = new Map<Material, MeshStandardMaterial>();
+    const coloredMaterials = new Map<Material, MeshStandardMaterial>();
+    const materialOf = async (material: Material, pixelated = false, colored = false) => {
+      const materials = colored ? coloredMaterials : plainMaterials;
       let m = materials.get(material);
       if (!m) {
         const alpha = materialAlpha(material);
@@ -160,6 +162,7 @@ export async function buildThreeScene(state: DocState, items: readonly ExportIte
         // USDZExporter drops emissiveIntensity when there is no emissive map, hence `baked`.
         if (options.emissive === 'baked') m.emissive.multiplyScalar(material.emissiveStrength);
         else m.emissiveIntensity = material.emissiveStrength;
+        m.vertexColors = colored;
         m.normalScale.set(material.normalScale, material.normalScale);
         for (const slot of Object.keys(SLOTS) as TextureSlot[]) {
           m[SLOTS[slot]] = await texture(material.maps[slot], slot === 'baseColor' || slot === 'emissive', pixelated);
@@ -192,6 +195,7 @@ export async function buildThreeScene(state: DocState, items: readonly ExportIte
             geometry.setAttribute('uv', new BufferAttribute(uvs, 2));
           }
           if (tris.tangents) geometry.setAttribute('tangent', new BufferAttribute(tris.tangents, 4));
+          if (tris.colors) geometry.setAttribute('color', new BufferAttribute(tris.colors, 4));
           geometry.setIndex(new BufferAttribute(tris.indices, 1));
         }
         cache.set(item.mesh, geometry);
@@ -214,7 +218,7 @@ export async function buildThreeScene(state: DocState, items: readonly ExportIte
       return group;
     };
     for (const item of items) {
-      const mesh = new Mesh(geometryOf(item), await materialOf(item.material, item.pixelated));
+      const mesh = new Mesh(geometryOf(item), await materialOf(item.material, item.pixelated, item.mesh.colors !== undefined));
       mesh.name = item.name;
       const { position, rotation, scale } = item.transform;
       mesh.position.set(...position);

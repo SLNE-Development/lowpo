@@ -109,10 +109,6 @@ function ignoredFeatures(json: Json, fallbackName: string, readsSkins: boolean):
   );
   warn(names(json.cameras), (n) => `Skipped ${n} camera(s)`);
   warn(names(json.extensions?.KHR_lights_punctual?.lights), (n) => `Skipped ${n} light(s)`);
-  warn(
-    meshesWith((primitive) => primitive?.attributes?.COLOR_0 !== undefined),
-    (n) => `Skipped the vertex colours of ${n} mesh(es)`,
-  );
   warn(materialsWith(hasTextureTransform), (n) => `Ignored the texture offset, rotation and scale (KHR_texture_transform) of ${n} material(s)`);
   return warnings;
 }
@@ -335,6 +331,7 @@ export async function readGltf(bytes: Uint8Array<ArrayBuffer>, fallbackName: str
     },
     flipV: true,
     fallbackName,
+    pieceOf: (node) => (nodeIndex(node) === undefined && node.parent && nodeIndex(node.parent) !== undefined ? node.parent : null),
     material: (material: ThreeMaterial) => {
       const index = gltf.parser.associations.get(material)?.materials;
       return typeof index === 'number' ? (materialOf[index] ?? null) : null;

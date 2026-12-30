@@ -260,6 +260,20 @@ const rows: Row[] = [
     // The second cube is two steps of its own.
     steps: 4,
   },
+  // The two seams meet at a corner, which becomes a triangle: one of its edges joins them. A bevelled edge is not sharp any more.
+  { command: 'modifier.apply', carries: true, note: 'bevel', allNew: true, apply: modifier({ type: 'bevel', width: 0.2 }), seams: 3, sharp: 0, linear: true, steps: 2 },
+  { command: 'modifier.apply', carries: true, note: 'solidify', apply: modifier({ type: 'solidify', thickness: 0.2 }), seams: 4, sharp: 4, steps: 2 },
+  { command: 'modifier.apply', note: 'deform', sameCorners: true, apply: modifier({ type: 'deform', deformation: 'twist', angle: 30 }), seams: 2, sharp: 2, steps: 2 },
+  {
+    command: 'modifier.apply', note: 'shrinkwrap', sameCorners: true,
+    apply: async (id) => modifier({ type: 'shrinkwrap', targetId: await otherCube(), distance: 1 })(id),
+    seams: 2, sharp: 2, steps: 4,
+  },
+  { command: 'modifier.apply', note: 'lattice', sameCorners: true, apply: modifier({ type: 'lattice', handles: [{ at: [0, 1, 0], offset: [0, 1, 0] }] }), seams: 2, sharp: 2, steps: 2 },
+  { command: 'modifier.apply', note: 'displace', sameCorners: true, apply: modifier({ type: 'displace' }), seams: 2, sharp: 2, steps: 2 },
+  { command: 'modifier.apply', carries: true, note: 'curve', apply: modifier({ type: 'curve', points: [[0, 0, 0], [0, 0, 20]], count: 2, align: false }), seams: 4, sharp: 4, steps: 2 },
+  { command: 'modifier.apply', carries: true, note: 'weld', apply: modifier({ type: 'weld', mergeDistance: 0.01 }), seams: 2, sharp: 2, linear: true, steps: 2 },
+  { command: 'modifier.apply', note: 'weighted_normals', sameUvs: true, apply: modifier({ type: 'weighted_normals' }), seams: 2, sharp: 2, steps: 2 },
   {
     command: 'scene.boolean', carries: true, allNew: true,
     apply: async (id) => {
@@ -271,6 +285,57 @@ const rows: Row[] = [
     sharp: 3,
     linear: true,
     steps: 3,
+  },
+  {
+    command: 'mesh.assign_material', sameUvs: true,
+    apply: async (id) => {
+      await run('material.create', { name: 'Rot' });
+      return on('mesh.assign_material', () => ({ ids: [id], select: { faces: [0] }, materialId: 'Rot' }))(id);
+    },
+    seams: 2, sharp: 2, steps: 2,
+  },
+  { command: 'mesh.save_selection', sameUvs: true, apply: on('mesh.save_selection', (objectId) => ({ objectId, name: 'vorn', select: { faces: [0] } })), seams: 2, sharp: 2 },
+  {
+    command: 'mesh.delete_selection', sameUvs: true,
+    apply: async (id) => {
+      await run('mesh.save_selection', { objectId: id, name: 'vorn', select: { faces: [0] } });
+      return on('mesh.delete_selection', (objectId) => ({ objectId, names: ['vorn'] }))(id);
+    },
+    seams: 2, sharp: 2, steps: 2,
+  },
+  { command: 'mesh.edit', carries: true, apply: on('mesh.edit', (objectId) => ({ objectId, select: { faces: [4] }, operations: [{ op: 'inset', thickness: 0.2 }, { op: 'extrude', distance: 0.5 }] })), seams: 2, sharp: 2 },
+  {
+    command: 'mesh.clean_faces', carries: true, linear: true,
+    note: 'a face cut in two',
+    apply: async (id) => {
+      await edit('vertex', [4, 6], 'mesh.connect')(id);
+      await run('edit.exit');
+      return on('mesh.clean_faces', () => ({ ids: [id] }))(id);
+    },
+    seams: 2, sharp: 2, steps: 2,
+  },
+  {
+    command: 'scene.join', sameUvs: true,
+    apply: async (id) => {
+      const other = await otherCube();
+      return on('scene.join', () => ({ ids: [id, other] }))(id);
+    },
+    seams: 4, sharp: 4, steps: 3,
+  },
+  {
+    command: 'scene.separate', carries: true, linear: true,
+    // The seam between the top and the front goes with both.
+    apply: on('scene.separate', (objectId) => ({ objectId, by: 'selection', select: { faces: [4] } })),
+    seams: 2, sharp: 2,
+  },
+  {
+    command: 'scene.union_hull', carries: true, allNew: true, linear: true,
+    apply: async (id) => {
+      const other = await crossingCube();
+      return on('scene.union_hull', () => ({ ids: [id, other], cleanup: false }))(id);
+    },
+    // As scene.boolean.
+    seams: 4, sharp: 3, steps: 3,
   },
   {
     command: 'scene.apply_transform', sameCorners: true,
@@ -319,6 +384,22 @@ const rows: Row[] = [
   { command: 'uv.pack', apply: on('uv.pack', (objectId) => ({ objectId })), seams: 2, sharp: 2, uvs: 'rewritten' },
   { command: 'uv.transform', apply: on('uv.transform', (objectId) => ({ objectId, rotate: 90 })), seams: 2, sharp: 2, uvs: 'rewritten' },
   { command: 'uv.clear', apply: on('uv.clear', (objectId) => ({ objectId })), seams: 2, sharp: 2, uvs: 'removed' },
+  { command: 'uv.project_world', apply: on('uv.project_world', (id) => ({ ids: [id], metersPerTile: 0.7 })), seams: 2, sharp: 2, uvs: 'rewritten' },
+  { command: 'uv.set_density', apply: on('uv.set_density', (id) => ({ ids: [id], metersPerTile: 0.7 })), seams: 2, sharp: 2, uvs: 'rewritten' },
+  { command: 'uv.align_faces', apply: on('uv.align_faces', (id) => ({ ids: [id], direction: [1, 1, 1] })), seams: 2, sharp: 2, uvs: 'rewritten' },
+  { command: 'colors.fill', sameUvs: true, apply: on('colors.fill', (id) => ({ ids: [id], color: '#ff0000' })), seams: 2, sharp: 2 },
+  { command: 'colors.gradient', sameUvs: true, apply: on('colors.gradient', (id) => ({ ids: [id], colors: ['#000000', '#ffffff'] })), seams: 2, sharp: 2 },
+  { command: 'colors.bake_ao', sameUvs: true, apply: on('colors.bake_ao', (id) => ({ ids: [id], mode: 'replace', strength: 0.5, samples: 8 })), seams: 2, sharp: 2, steps: 0 },
+  {
+    command: 'colors.clear', sameUvs: true,
+    apply: async (id) => {
+      await run('colors.fill', { ids: [id], color: '#ff0000' });
+      return on('colors.clear', () => ({ ids: [id] }))(id);
+    },
+    seams: 2,
+    sharp: 2,
+    steps: 2,
+  },
   // These three change the marks by design; the UVs and everything else stay.
   { command: 'mesh.mark_seam', note: 'one more edge', sameUvs: true, apply: edit('edge', [[0, 1]], 'mesh.mark_seam'), seams: 3, sharp: 2 },
   { command: 'mesh.mark_sharp', note: 'the four edges of a face, two already marked', sameUvs: true, apply: edit('face', [0], 'mesh.mark_sharp'), seams: 2, sharp: 4 },
@@ -381,11 +462,24 @@ const cuboidWriters = ids(`
 `);
 
 /**
+ * Commands that need images, which this editor cannot decode. They write UVs, face materials or vertex colours with the
+ * helpers of the rows above (`withUvs`, `withFaceMaterials`, `withColors`); surfaceUv/Atlas/Bake/Colors.test.ts run them.
+ */
+const surfaceWriters = ids(`
+  uv.place_image uv.check_text uv.trim_apply material.bake_atlas material.make_palette bake.transfer bake.proxy
+  bake.wear bake.batch colors.paint materials.library_apply materials.replace_in_files texture.generate_pattern
+`);
+
+/**
  * Commands that cannot lose data of a mesh: they read, select, set other properties, create new meshes (from
  * parameters, files or copies) or place or swap whole meshes. Every command is named, so that a new one has
  * to be looked at.
  */
 const others = ids(`
+  scene.add_sweep scene.add_lathe scene.add_loft scene.add_extrusion
+  curve.add curve.update curve.get curve.points curve.convert
+  build.wall build.room build.window build.door build.frame build.roof build.stairs build.fence build.shelf build.wheel
+  generator.register generator.unregister generator.list generator.run generator.preview
   armature.create armature.get armature.add_bones armature.update_bones armature.rename_bone armature.delete_bones armature.set_root_bone
   armature.enter armature.exit armature.select_bones
   pose.set pose.get pose.reset
@@ -427,6 +521,7 @@ const others = ids(`
   material.replace material.list
   mesh.select mesh.select_all mesh.select_none mesh.select_invert mesh.select_linked mesh.select_more
   mesh.select_less mesh.select_loop mesh.select_ring mesh.select_by mesh.get_elements
+  mesh.find_elements mesh.list_selections
   modifier.add modifier.update modifier.remove modifier.move
   paint.create_texture paint.add_layer paint.remove_layer paint.move_layer paint.update_layer paint.merge_down
   paint.flatten paint.stroke paint.fill paint.list_layers paint.pixel_stroke paint.pixel_fill paint.shape
@@ -443,7 +538,8 @@ const others = ids(`
   scene.set_parent scene.add_empty scene.select_hierarchy
   texture.add texture.remove texture.rename texture.normal_from_height texture.list texture.get texture.link
   texture.unlink texture.add_from_library texture.set_animation texture.export
-  uv.get
+  uv.get uv.density uv.density_map uv.trim_define uv.trim_list uv.trim_template
+  colors.get scene.add_decal texture.check_tiling materials.library_save materials.overview
   view.set_tool view.set_shading view.screenshot view.get_camera view.set_camera view.set_view view.frame
   view.get_preview view.set_preview view.set_projection view.set_angle view.save_angle view.delete_angle
   view.set_renderer view.survey view.visible_objects
@@ -617,7 +713,7 @@ describe('syncing', () => {
 
 describe('the table', () => {
   it('has a row for every command that can write a mesh', () => {
-    const listed = [...new Set(rows.map((row) => row.command)), ...cuboidWriters, ...others];
+    const listed = [...new Set(rows.map((row) => row.command)), ...cuboidWriters, ...surfaceWriters, ...others];
     expect([...commandsById.keys()].filter((id) => !listed.includes(id))).toEqual([]);
     // Each in one place, and no name that no command has (any more).
     expect(listed.filter((id, i) => listed.indexOf(id) !== i)).toEqual([]);

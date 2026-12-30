@@ -4,6 +4,7 @@ import { mapClips } from '../clips';
 import { shadingFields, withoutShadingFields } from '../mesh/normals';
 import { boundingBox, meshStats } from '../mesh/polymesh';
 import { evaluateObject, initModifiers } from '../modifiers/evaluate';
+import { needsEngine } from '../modifiers/kinds';
 import { createPrimitive, primitiveShape, primitiveTypes } from '../mesh/primitives';
 import { changeTopDown } from '../followParents';
 import { groupWithDescendants } from '../groups';
@@ -31,6 +32,17 @@ const primitiveNames: Record<(typeof primitiveTypes)[number], string> = {
   cone: 'Kegel',
   torus: 'Torus',
   arc: 'Bogen',
+  rounded_cube: 'Gerundeter Quader',
+  capsule: 'Kapsel',
+  hemisphere: 'Halbkugel',
+  wedge: 'Keil',
+  pyramid: 'Pyramide',
+  pipe: 'Rohr',
+  grid: 'Gitter',
+  stairs: 'Treppe',
+  ramp: 'Rampe',
+  spiral_stairs: 'Wendeltreppe',
+  arch: 'Torbogen',
 };
 
 /** The object for an id or a name pattern that matches exactly one object. */
@@ -62,6 +74,8 @@ function summary(state: DocState, obj: SceneObject) {
     transform: obj.transform,
     ...parentInfo(state, obj),
     ...(obj.empty ? { empty: obj.empty } : {}),
+    // Curve objects (core/curve.ts); curve.get has the points.
+    ...(obj.curve ? { curve: { kind: obj.curve.kind, points: obj.curve.points.length, closed: obj.curve.closed, surface: obj.curve.surface?.type ?? null } } : {}),
     // Armatures and bound meshes (core/rig).
     ...(obj.armature ? { armature: { bones: obj.armature.bones.length } } : {}),
     ...(obj.skin ? { skin: obj.skin } : {}),
@@ -154,7 +168,7 @@ export const sceneCommands = [
       if (p.includeBounds) {
         // Booleans can only be evaluated once the WASM is there; without it the bounds are those before the boolean.
         const before = docState(ctx);
-        if (page.some((id) => before.objects[id].modifiers.some((m) => m.type === 'boolean' && m.enabled))) await initModifiers().catch(() => {});
+        if (page.some((id) => needsEngine(before.objects[id].modifiers))) await initModifiers().catch(() => {});
       }
       const state = docState(ctx);
       const objects = page
@@ -173,7 +187,7 @@ export const sceneCommands = [
     async run(ctx, p) {
       // Booleans can only be evaluated once the WASM is there; a load failure shows up in `errors`.
       const { id, modifiers } = requireObject(docState(ctx), p.id);
-      if (modifiers.some((m) => m.type === 'boolean' && m.enabled)) await initModifiers().catch(() => {});
+      if (needsEngine(modifiers)) await initModifiers().catch(() => {});
       const state = docState(ctx);
       const obj = requireObject(state, id);
       const evaluated = evaluateObject(state, id);
@@ -194,7 +208,9 @@ export const sceneCommands = [
     id: 'scene.add_primitive',
     title: 'Grundkörper hinzufügen',
     description:
-      'Add a primitive mesh object (centered on its origin, Y is up, units are meters) and select it. Types: cube (size, or dimensions [x, y, z] for a box), plane, uv_sphere, ico_sphere, cylinder, cone, torus, and arc: a ring segment (annulus sector) lying in the XZ plane around the Y axis, e.g. a conveyor curve, rail or arch, with innerRadius, outerRadius, height, angle and startAngle; it sweeps counter-clockwise seen from above, starting at +X for startAngle 0 and turning towards -Z. Pass groupId to put it into an existing group and materialId to give it an existing material. Returns the id, name and transform of the new object and its world-space bounds { min, max, center, size }.',
+      'Add a primitive mesh object (centered on its origin, Y is up, units are meters) and select it. Types: cube (size, or dimensions [x, y, z] for a box), plane, uv_sphere, ico_sphere, cylinder, cone, torus, and arc: a ring segment (annulus sector) lying in the XZ plane around the Y axis, e.g. a conveyor curve, rail or arch, with innerRadius, outerRadius, height, angle and startAngle; it sweeps counter-clockwise seen from above, starting at +X for startAngle 0 and turning towards -Z. ' +
+      'Further: rounded_cube (size or dimensions, bevel, bevelSegments: 1 = chamfered), capsule (radius, height of the middle part), hemisphere (radius, flat closed underside), wedge (size or dimensions; full height at -Z, falling to an edge at +Z), pyramid (size or dimensions), pipe (innerRadius, outerRadius, height), grid (a flat sheet of cellsX x cellsZ quads), stairs (steps, stepHeight, stepDepth, width; solid, climbing towards -Z), ramp (width, length, rise, landing; climbing towards -Z), spiral_stairs (steps, stepHeight, innerRadius, width, turn; starts at +X, climbs counter-clockwise from above) and arch (a band of thickness around an opening of width, on legs of legHeight, the curve rise high, depth along Z). All are centered on their bounding box, so with position y = half of their height they stand on the ground. ' +
+      'Pass groupId to put it into an existing group and materialId to give it an existing material. Returns the id, name and transform of the new object and its world-space bounds { min, max, center, size }.',
     params: z.object({
       type: z.enum(primitiveTypes),
       name: z.string().min(1).optional(),

@@ -4,6 +4,7 @@
 import { z } from 'zod';
 import { animationWarning, evaluateTrack } from '../animation';
 import { mapClipTracks } from '../clips';
+import { movedPath } from '../curve';
 import { assertOwnMesh } from '../assets/refs';
 import { shadingFields } from '../mesh/normals';
 import { describeBounds, objectWorldBounds, worldBounds, type Bounds } from '../bounds';
@@ -13,12 +14,14 @@ import { mapTrack } from '../parentKeys';
 import { itemTransform } from '../instances/model';
 import { newUvFaces } from '../mesh/attributes';
 import { checkMesh } from '../mesh/check';
+import { cleanFaces } from '../mesh/cleanFaces';
 import { flipFaces } from '../mesh/ops/flip';
 import { carried } from '../mesh/ops/types';
 import { meshStats, polyMeshSchema } from '../mesh/polymesh';
 import { createPrimitive, primitiveShape, primitiveTypes } from '../mesh/primitives';
 import { relativeMatrix, type Mat } from '../modifiers/boolean';
 import { applyModifier, evaluateObject, initModifiers } from '../modifiers/evaluate';
+import { hasTarget, mirroredModifier, needsEngine } from '../modifiers/kinds';
 import { withTransform } from '../modifiers/worldOffsets';
 import { raycast } from '../raycast';
 import { copyModifiers } from '../modifiers/copy';
@@ -69,7 +72,7 @@ function targets(state: DocState, ids: readonly string[] | undefined, groupId: s
 async function settle(ctx: CommandContext, pick: (state: DocState) => string[]): Promise<{ state: DocState; ids: string[] }> {
   const state = docState(ctx);
   const ids = pick(state);
-  if (!ids.some((id) => state.objects[id].modifiers.some((m) => m.type === 'boolean' && m.enabled))) return { state, ids };
+  if (!ids.some((id) => needsEngine(state.objects[id].modifiers))) return { state, ids };
   await initModifiers().catch(() => {});
   const now = docState(ctx);
   return { state: now, ids: pick(now) };
@@ -145,8 +148,9 @@ function bakeIntoInstances(obj: SceneObject, m: Mat): InstanceSet {
   const set = obj.instances!;
   const fail = (reason: string) => new Error(`Cannot apply the transform of the instance set "${obj.name}": ${reason}`);
   // The cutter of a boolean sits relative to the set's transform, so baking would change the shape of every instance.
-  if (obj.modifiers.some((x) => x.type === 'boolean')) {
-    throw fail('it has a boolean modifier, whose target is placed relative to the set, so every instance would change shape; remove the modifier first (modifier.remove)');
+  const bound = obj.modifiers.find(hasTarget);
+  if (bound) {
+    throw fail(`it has a ${bound.type} modifier, whose target is placed relative to the set, so every instance would change shape; remove the modifier first (modifier.remove)`);
   }
   if ([obj.transform, ...set.items].some((t) => t.scale.includes(0))) throw fail('the set or one of its instances has a scale of 0');
   // Instances are drawn with one instanced mesh, which cannot turn the faces of single mirrored instances around.
@@ -246,27 +250,19 @@ function mirrorInPlace(state: DocState, ids: readonly string[], axis: number, pi
  * the world axis (L), and since F * R * S = (F * R * L) * S * L with F * R * L a proper rotation, the
  * transform stays a plain position / rotation / scale with the scale unchanged.
  */
-function mirrorObject(obj: SceneObject, axis: number, pivot: Vec3): Pick<SceneObject, 'transform' | 'mesh' | 'modifiers'> {
+function mirrorObject(obj: SceneObject, axis: number, pivot: Vec3): Pick<SceneObject, 'transform' | 'mesh' | 'modifiers' | 'curve'> {
   const l = mirroredLocalAxis(obj.transform, axis);
   const positions = obj.mesh.positions.map((v, i) => (i % 3 === l ? -v + 0 : v));
   // The array modifier's step is mirrored with the mesh: offset and pivot along the mirrored local axis (a
   // world-space offset along the world axis instead), and the turn about the two other axes runs the other way.
   // Not withTransform: the mesh is mirrored as well, so the local offset must flip with it - which is exactly
   // what flipping the world offset along the world axis gives (S^-1 * (F R L)^T * F w = L * S^-1 * R^T w).
-  const modifiers = obj.modifiers.map((m): Modifier => {
-    if (m.type !== 'array') return m;
-    const flip = m.offsetSpace === 'world' ? axis : l;
-    return {
-      ...m,
-      offset: m.offset.map((v, i) => (i === flip ? -v + 0 : v)) as Vec3,
-      ...(m.pivot ? { pivot: m.pivot.map((v, i) => (i === l ? -v + 0 : v)) as Vec3 } : {}),
-      ...(m.rotation ? { rotation: m.rotation.map((v, i) => (i === l ? v : -v + 0)) as Vec3 } : {}),
-    };
-  });
+  const modifiers = obj.modifiers.map((m) => mirroredModifier(m, l, axis));
   return {
     transform: mirrorTransform(obj.transform, axis, pivot, l),
     mesh: flipAll({ ...obj.mesh, positions }),
     modifiers,
+    ...movedPath(obj.curve, (p) => p.map((v, i) => (i === l ? -v + 0 : v)) as Vec3),
   };
 }
 
@@ -402,7 +398,7 @@ export const sceneOpsCommands = [
         const mesh: PolyMesh = { ...obj.mesh, positions };
         // Not withTransform: the object does not turn in the world, the mesh takes over what the transform loses,
         // so a world-space array offset is still the same world vector (its local form changes exactly like the mesh).
-        changed.push({ ...obj, transform: kept, mesh: determinant(m) < 0 ? flipAll(mesh) : mesh });
+        changed.push({ ...obj, transform: kept, mesh: determinant(m) < 0 ? flipAll(mesh) : mesh, ...movedPath(obj.curve, (v) => applyMat(m, ...v).map(tidy) as Vec3) });
       }
       // The objects themselves do not move, so neither do their children.
       if (changed.length > 0) updateDocState(ctx, (s) => stateWithObjects(s, changed), { children: 'stay' });
@@ -620,7 +616,8 @@ export const sceneOpsCommands = [
       'With `apply` true (default) the result is baked into the base mesh of the object (as modifier.apply does: the boolean acts on the base mesh, before any other modifiers of the object) ' +
       'and the target object is deleted (the cutter never appears) unless `keepTarget` is true. The baked mesh is triangulated; it keeps the marked edges of both shapes and, if the object has UVs, the UVs of both. Faces of a shape without UVs are listed as `newUvFaces`. Not allowed while the object is in edit mode, or if the object is a placed asset or instance set (the target may be one). ' +
       'With `apply` false a non-destructive boolean modifier is added instead and the target (or the cutter, which then becomes a real object) is hidden; the result contains `modifierId` and `targetId`. ' +
-      'Both meshes must be closed manifolds (watertight, no open edges). If the operation fails or the result would be empty, the command fails with the reason and the document is NOT changed. ' +
+      'Both meshes must be closed manifolds (watertight, no open edges), else the error names the open places; `openMeshes` "close" works with open meshes too: holes get lids for the operation, which are removed again, and an open surface (terrain, a single wall) is cut like cloth. ' +
+      '`cleanup` true (only with `apply`) tidies the result: slivers removed and coplanar triangles joined to polygons again (see mesh.clean_faces). If the operation fails or the result would be empty, the command fails with the reason and the document is NOT changed. ' +
       'Afterwards the object is the selection and the active object. Returns objectId, name, mesh statistics of the result, world `bounds` and `removed` (ids of deleted objects). One undo step.',
     params: z.object({
       objectId: z.string().optional().describe('The object that is modified (id or name). Default: the active object.'),
@@ -638,6 +635,8 @@ export const sceneOpsCommands = [
         .describe('A temporary primitive in WORLD space to use instead of targetId.'),
       apply: z.boolean().default(true).describe('true: bake the result; false: add a boolean modifier and hide the target.'),
       keepTarget: z.boolean().default(false).describe('With apply: keep the target object (or keep the cutter as a new object) instead of removing it.'),
+      openMeshes: z.enum(['error', 'close']).default('error').describe('What to do when a mesh has holes or open edges.'),
+      cleanup: z.boolean().default(false).describe('With apply: remove slivers and join coplanar faces of the result.'),
     }),
     async run(ctx, p) {
       if ((p.targetId === undefined) === (p.cutter === undefined)) throw new Error('Give exactly one of targetId or cutter');
@@ -676,7 +675,8 @@ export const sceneOpsCommands = [
         if (targetId === id) throw new Error('An object cannot be its own boolean target');
         target = state.objects[targetId];
       }
-      const modifier: Modifier = { id: newId(), enabled: true, type: 'boolean', operation: p.operation, targetId: target.id };
+      const modifier: Modifier = { id: newId(), enabled: true, type: 'boolean', operation: p.operation, targetId: target.id, ...(p.openMeshes === 'close' ? { openMeshes: 'close' as const } : {}) };
+      if (p.cleanup && !p.apply) throw new Error('cleanup is only used with apply: true');
       const fail = (reason: string) => new Error(`Boolean ${p.operation} failed: ${reason}. The document was not changed.`);
 
       let next: DocState;
@@ -690,6 +690,7 @@ export const sceneOpsCommands = [
           throw fail(error instanceof Error ? error.message.replace(/\.$/, '') : String(error));
         }
         if (mesh.faces.length === 0) throw fail('the result is empty (nothing of the object would remain)');
+        if (p.cleanup) mesh = cleanFaces(mesh).mesh;
         const objects = { ...state.objects, [id]: { ...object, mesh } };
         let order = state.order;
         if (isCutter && p.keepTarget) {

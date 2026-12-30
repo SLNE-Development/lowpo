@@ -3,12 +3,12 @@
 // `parseProject` reads both forms (the plain form is what `serializeProject` writes without `compact`). DOM-free.
 //
 // Mesh:      { "$m": 1, "p": <float32 xyz>, "f": <uint16|uint32 indices>, "i": 16|32, "n": <uint8 corner counts> | 3 | 4, "uv"?: <float32>,
-//              "se"?: <seams, vertex pairs as uint16|uint32 like "f">, "sh"?: <sharp edges, the same> }
+//              "se"?: <seams, vertex pairs as uint16|uint32 like "f">, "sh"?: <sharp edges, the same>, "co"?: <vertex colours> }
 // Instances: { "$i": 1, "ids": [...], "t": <float32, 9 per item: position, rotation, scale>, "hidden"?: [item index], "meta"?: { index: meta }, ... }
 // Floats are stored as float32 and read back rounded to 7 significant digits (0.1 stays 0.1; ~0.1 mm at 1 km).
 // Values beyond the float32 range are clamped when written (NaN becomes 0), so a saved file never holds infinity.
 import { repairWeights } from './rig/weights';
-import type { Edge, InstanceItem, MeshWeights, PolyMesh } from './types';
+import type { Edge, FaceSelections, InstanceItem, MeshWeights, PolyMesh } from './types';
 
 const CHUNK = 0x8000;
 
@@ -102,7 +102,42 @@ export function encodeMesh(mesh: PolyMesh): Record<string, unknown> {
   if (mesh.sharp) out.sh = packIndices(mesh.sharp.flat(), wide);
   if (mesh.weights) out.w = encodeWeights(mesh.weights);
   if (mesh.faceMaterials) out.fm = encodeFaceMaterials(mesh.faceMaterials);
+  if (mesh.selections) out.sel = encodeSelections(mesh.selections);
+  if (mesh.colors) out.co = encodeColors(mesh.colors);
   return out;
+}
+
+/** Named selections: per name [faces left out, faces selected, faces left out, ...] in runs. */
+function encodeSelections(selections: FaceSelections): Record<string, number[]> {
+  return Object.fromEntries(
+    Object.entries(selections).map(([name, list]) => {
+      const runs: number[] = [];
+      let end = 0;
+      for (const f of list) {
+        if (runs.length > 0 && f === end) runs[runs.length - 1]++;
+        else runs.push(f - end, 1);
+        end = f + 1;
+      }
+      return [name, runs];
+    }),
+  );
+}
+
+function decodeSelections(value: unknown, faceCount: number): Record<string, number[]> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('mesh selections are malformed');
+  return Object.fromEntries(
+    Object.entries(value).map(([name, runs]) => {
+      if (!Array.isArray(runs) || runs.some((n) => !Number.isInteger(n) || n < 0)) throw new Error('mesh selections are malformed');
+      const list: number[] = [];
+      let at = 0;
+      for (let i = 0; i + 1 < runs.length; i += 2) {
+        at += runs[i];
+        const end = Math.min(faceCount, at + runs[i + 1]);
+        for (; at < end; at++) list.push(at);
+      }
+      return [name, list];
+    }),
+  );
 }
 
 // Skin weights: { "b": [bone ids], "n": <uint8 influences per vertex>, "i": <uint16 bone indices>, "w": <float32 weights> }.
@@ -165,6 +200,26 @@ export function readWeights(raw: unknown, vertexCount: number): MeshWeights | un
   }
 }
 
+/** Vertex colours: `{ "n": 3 | 4, "c": <uint16 per channel, linear> }` per corner; 3 = every alpha is 1. */
+function encodeColors(colors: readonly (readonly number[])[]): Record<string, unknown> {
+  const opaque = colors.every((face) => face.every((x, i) => i % 4 !== 3 || x === 1));
+  const flat = colors.flatMap((face) => (opaque ? face.filter((_, i) => i % 4 !== 3) : [...face]));
+  return { n: opaque ? 3 : 4, c: toBase64(Uint16Array.from(flat, (x) => Math.round(x * 65535))) };
+}
+
+function decodeColors(value: unknown, faces: readonly (readonly number[])[]): number[][] {
+  const { n, c } = (typeof value === 'object' && value !== null ? value : {}) as { n?: unknown; c?: unknown };
+  if (n !== 3 && n !== 4) throw new Error('mesh colours are malformed');
+  const flat = fromBase64(c, (b) => new Uint16Array(b), 2, 'mesh colours');
+  if (flat.length !== faces.reduce((sum, face) => sum + face.length, 0) * n) throw new Error('mesh colours do not match the faces');
+  let at = 0;
+  return faces.map((face) => {
+    const out: number[] = [];
+    for (let i = 0; i < face.length; i++, at += n) out.push(flat[at] / 65535, flat[at + 1] / 65535, flat[at + 2] / 65535, n === 4 ? flat[at + 3] / 65535 : 1);
+    return out;
+  });
+}
+
 /** Face materials: `{ "m": [material ids], "r": [slot, faces, slot, faces, ...] }` in runs; slot 0 is the object's own, n is m[n - 1]. */
 function encodeFaceMaterials(list: readonly (string | null)[]): Record<string, unknown> {
   const ids: string[] = [];
@@ -220,6 +275,8 @@ export function decodeMesh(value: Record<string, unknown>): PolyMesh {
     ...(value.se !== undefined ? { seams: readPairs(value.se, wide, 'mesh seams') } : {}),
     ...(value.sh !== undefined ? { sharp: readPairs(value.sh, wide, 'mesh sharp edges') } : {}),
     ...(value.fm !== undefined ? { faceMaterials: decodeFaceMaterials(value.fm, faces.length) } : {}),
+    ...(value.sel !== undefined ? { selections: decodeSelections(value.sel, faces.length) } : {}),
+    ...(value.co !== undefined ? { colors: decodeColors(value.co, faces) } : {}),
   };
   if (value.uv === undefined) return { positions, faces, ...marks };
   const flat = readFloats(value.uv, 'mesh uvs');

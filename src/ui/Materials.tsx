@@ -18,7 +18,7 @@ import { Tip } from './Tip';
 import { addLibraryTexture, droppedTexture, isTextureDrag, startRelink } from './library/libraryUi';
 import { LinkBadge } from './library/TextureLinkBar';
 import { notifyError } from './toast';
-import { assigning, useMaterialFocus, shownMaterialId } from './materialsUi';
+import { assigning, assignMaterial, useMaterialFocus, shownMaterialId } from './materialsUi';
 
 const iconButton =
   'flex size-6 shrink-0 items-center justify-center rounded text-dim hover:bg-raised hover:text-text disabled:pointer-events-none disabled:text-faint/50';
@@ -511,7 +511,7 @@ export function MaterialPanel() {
               <button
                 className="h-6 shrink-0 rounded-md px-2 text-text ring-1 ring-line-strong ring-inset hover:bg-raised hover:ring-faint"
                 onClick={() => {
-                  void assigning(() => execute('material.assign', { materialId: shown.id }));
+                  void assignMaterial(shown.id);
                   // It is the object's now: back to following the object.
                   useMaterialFocus.setState({ materialId: null, forObject: null });
                 }}

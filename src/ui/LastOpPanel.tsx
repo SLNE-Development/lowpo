@@ -22,6 +22,17 @@ export const shown: Record<string, (params: Record<string, unknown>) => readonly
       cone: ['radius', 'height', 'segments'],
       torus: ['radius', 'minorRadius', 'segments', 'minorSegments'],
       arc: ['innerRadius', 'outerRadius', 'height', 'angle', 'startAngle', 'segments'],
+      rounded_cube: ['size', 'dimensions', 'bevel', 'bevelSegments'],
+      capsule: ['radius', 'height', 'segments', 'rings'],
+      hemisphere: ['radius', 'segments', 'rings'],
+      wedge: ['size', 'dimensions'],
+      pyramid: ['size', 'dimensions'],
+      pipe: ['innerRadius', 'outerRadius', 'height', 'segments'],
+      grid: ['size', 'dimensions', 'cellsX', 'cellsZ'],
+      stairs: ['steps', 'stepHeight', 'stepDepth', 'width'],
+      ramp: ['length', 'rise', 'width', 'landing'],
+      spiral_stairs: ['steps', 'stepHeight', 'innerRadius', 'width', 'turn', 'segments'],
+      arch: ['width', 'rise', 'legHeight', 'thickness', 'depth', 'segments'],
     }[params.type as string] ?? []),
     'position',
     'smooth',
@@ -55,7 +66,7 @@ export const shown: Record<string, (params: Record<string, unknown>) => readonly
 
 /** Parameters that are lengths in meters (shown in the unit of the setting `lengthUnit`), by command. */
 export const lengthParams: Record<string, readonly string[]> = {
-  'scene.add_primitive': ['size', 'dimensions', 'radius', 'height', 'minorRadius', 'innerRadius', 'outerRadius', 'position'],
+  'scene.add_primitive': ['size', 'dimensions', 'radius', 'height', 'minorRadius', 'innerRadius', 'outerRadius', 'position', 'bevel', 'stepHeight', 'stepDepth', 'width', 'length', 'rise', 'landing', 'legHeight', 'thickness', 'depth'],
   'scene.add_text': ['size', 'depth', 'position'],
   'mesh.extrude': ['distance'],
   'mesh.inset': ['thickness', 'depth'],

@@ -173,7 +173,7 @@ export async function importFile(): Promise<ImportOutcome | null> {
   const format = path.split('.').pop()?.toLowerCase() as ImportFormat;
   if (!importFormats.includes(format)) throw new Error(getT().files.unsupported(fileName(path)));
   const base64 = await invoke<string>('read_binary_file', { path });
-  return (await execute('import.file', { format, name: fileName(path), base64 })) as ImportOutcome;
+  return (await execute('import.file', { format, name: fileName(path), base64, path })) as ImportOutcome;
 }
 
 const imageExtensions = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' } as const;

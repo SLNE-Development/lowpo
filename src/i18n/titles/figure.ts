@@ -16,4 +16,8 @@ export const figureTitles: Record<string, string> = {
   'pose.delete_saved': 'Delete Saved Poses',
   'pose.export_library': 'Save Pose Library',
   'pose.import_library': 'Load Pose Library',
+  'cloth.fit': 'Fit Clothes',
+  'cloth.check': 'Check Clothes in Poses',
+  'cloth.hidden_skin': 'Find Hidden Skin',
+  'skin.transfer_weights': 'Transfer Weights',
 };

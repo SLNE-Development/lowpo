@@ -2,6 +2,7 @@
 // (src-tauri/src/batch_files.rs).
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import type { BatchFile, BatchService } from '../core/batch/service';
+import { runInPool, type PoolWorker } from './pool';
 
 function toBase64(bytes: Uint8Array): string {
   let text = '';
@@ -12,12 +13,17 @@ function toBase64(bytes: Uint8Array): string {
 /** Null outside the desktop app. */
 export function createBatchService(): BatchService | null {
   if (!isTauri()) return null;
+  const cores = Math.max(1, navigator.hardwareConcurrency || 4);
+  const readBytes = async (path: string) => new Uint8Array(await invoke<ArrayBuffer>('batch_read_bytes', { path }));
   return {
-    cores: Math.max(1, navigator.hardwareConcurrency || 4),
+    cores,
+    // One core stays free for the window.
+    runTask: (name, items, params, options) =>
+      runInPool({ createWorker: () => new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' }) as PoolWorker, readBytes, size: Math.max(1, cores - 1) }, name, items, params, options),
     files: {
       list: (patterns, extensions) => invoke<BatchFile[]>('batch_list_files', { patterns, extensions }),
       readText: (path) => invoke<string>('batch_read_text', { path }),
-      readBytes: async (path) => new Uint8Array(await invoke<ArrayBuffer>('batch_read_bytes', { path })),
+      readBytes,
       writeText: (path, contents) => invoke<void>('batch_write_text', { path, contents }),
       writeBytes: (path, bytes) => invoke<void>('batch_write_bytes', { path, base64: toBase64(bytes) }),
       stat: (path) => invoke<BatchFile | null>('batch_stat', { path }),

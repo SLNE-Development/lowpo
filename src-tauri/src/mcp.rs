@@ -58,7 +58,7 @@ file_open) so you do not pull the user away from what they are looking at. Calls
 whatever tab is visible at that moment. Only view_set_tool and view_set_shading, which change what the user \
 sees, refuse a document in the background (view_screenshot has its own shading option). \
 Files (absolute paths): file_save / file_open for .lowpo project files; file_export writes .glb, .gltf, .obj \
-(+ .mtl and textures), .stl, .ply or .usdz; file_import reads .glb, .gltf, .obj, .stl, .ply or .fbx models and \
+(+ .mtl and textures), .fbx (preset \"unity\" for Unity), .stl, .ply or .usdz; file_import reads .glb, .gltf, .obj, .stl, .ply or .fbx models and \
 .png / .jpg / .webp images as textures; scene_place_model puts a model file (also a .lowpo project) into the \
 scene as one group at a position; material_import copies materials from another .lowpo project. Prefer these \
 file tools over export_file / import_file / texture_get, which pass whole files through the conversation. \

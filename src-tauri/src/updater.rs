@@ -437,7 +437,8 @@ impl StartupFiles {
 
 fn opens_in_editor(path: &str) -> bool {
   let lower = path.to_ascii_lowercase();
-  [".lowpo", ".json", ".bbmodel"].iter().any(|ext| lower.ends_with(ext))
+  // The last four: a model of a game project, to be edited and written back (src/bridge/openModel.ts).
+  [".lowpo", ".json", ".bbmodel", ".fbx", ".obj", ".glb", ".gltf"].iter().any(|ext| lower.ends_with(ext))
 }
 
 /// `path` without `.` and `..`, resolved by name only (no canonicalize, which gives \\?\ paths on Windows), so
@@ -658,6 +659,14 @@ mod tests {
     let error = request.unwrap_err();
     assert!(error.is_timeout());
     assert!(started.elapsed() < Duration::from_secs(1));
+  }
+
+  #[test]
+  fn takes_models_of_a_game_project() {
+    let cwd = std::env::temp_dir().join("work");
+    let args = ["lowpo", "a.FBX", "b.obj", "c.glb", "d.gltf", "e.png", "--f.fbx"].map(String::from);
+    let expected: Vec<String> = ["a.FBX", "b.obj", "c.glb", "d.gltf"].iter().map(|name| cwd.join(name).to_string_lossy().into_owned()).collect();
+    assert_eq!(file_arguments(&args, &cwd), expected);
   }
 
   #[test]

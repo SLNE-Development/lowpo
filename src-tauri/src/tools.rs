@@ -82,6 +82,8 @@ pub fn native_tools() -> Vec<NativeTool> {
         use library_save_texture for it, that would write the image into the project instead of the library file. \
         library { written, failed, skipped } lists the linked textures \
         written to their texture library files; skipped ones were not written because that file has newer pixels. \
+        exports lists the model files the document writes on save (see export_on_save); an entry with error was not \
+        written, the project itself is saved all the same. \
         Other open tabs of the written file are detached from it, keeping their content as unsaved \
         (listed in detached), and the user is told. \
         Refused while git_pull or git_switch_branch is rewriting the project the file is in. Also refused when \
@@ -1027,11 +1029,12 @@ pub(crate) async fn file_save<F: Frontend>(frontend: &F, args: &Value) -> Result
   if let Some(revision) = doc.get("revision") {
     mark.insert("revision".into(), revision.clone());
   }
-  let marked = frontend.call("document.mark_saved", Value::Object(mark), CALL_TIMEOUT).await?;
+  // It also writes the model files of export_on_save.
+  let marked = frontend.call("document.mark_saved", Value::Object(mark), FILE_TIMEOUT).await?;
 
   let mut result = json!({ "saved": true, "path": path, "name": name, "bytes": bytes.len() });
-  // What the editor says about the save: still unsaved changes, texture library files.
-  for key in ["unsavedChanges", "unsavedTextures", "library"] {
+  // What the editor says about the save: still unsaved changes, texture library files, model files.
+  for key in ["unsavedChanges", "unsavedTextures", "library", "exports"] {
     if let Some(value) = marked.get(key) {
       result[key] = value.clone();
     }

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { MAX_KEYS, MAX_KEY_FRAME, animationForFile, animationSchema, countKeys, repairAnimation } from './animation';
 import { repairAssetMaterials } from './assets/model';
 import { allClips, normalizeClips } from './clips';
+import { readCurve } from './curveSchema';
 import { encodeItems, encodeMesh, expandCompact, rawWeights, readWeights } from './fileFormat';
 import { shadingFields, withoutShadingFields, type ShadingFields } from './mesh/normals';
 import { polyMeshSchema } from './mesh/polymesh';
@@ -170,6 +171,8 @@ const projectSchema = z.object({
       armature: z.unknown().optional(),
       skin: z.unknown().optional(),
       parentBone: z.string().optional().catch(undefined),
+      // Curve objects (core/curve.ts): checked by `readCurve`, one that makes no sense never rejects a file.
+      curve: z.unknown().optional(),
       // Defaults for minimal JSON (scripts, MCP clients) that leaves them out.
       modifiers: z.array(modifierSchema).default([]),
       smooth: z.boolean().default(false),
@@ -305,7 +308,7 @@ export function parseProject(json: string): { name: string; state: DocState } {
   for (const [index, raw] of parsed.data.objects.entries()) {
     const id = Object.hasOwn(objects, raw.id) ? newId() : raw.id;
     // Cuboids only exist in Minecraft documents; their mesh is always derived, never trusted from the file.
-    const { cuboid, parentId, inheritScale, empty, armature, skin, parentBone, ...plain } = linkObject(raw, assets);
+    const { cuboid, parentId, inheritScale, empty, armature, skin, parentBone, curve, ...plain } = linkObject(raw, assets);
     // Parents, empties and rigs only exist in free documents.
     const rest = minecraft
       ? plain
@@ -317,7 +320,7 @@ export function parseProject(json: string): { name: string; state: DocState } {
           ...rigFields({ armature, skin, parentBone, hasParent: parentId !== undefined, mesh: plain.mesh, owned: plain.asset === undefined && plain.instances === undefined, weights: weightsRaw[index] }),
         };
     const obj: SceneObject = minecraft && cuboid ? syncCuboidObject({ ...rest, id, cuboid }, size) : { ...rest, id };
-    objects[id] = obj;
+    objects[id] = minecraft ? obj : readCurve(obj, curve);
     order.push(id);
   }
   const groups: Record<string, Group> = {};

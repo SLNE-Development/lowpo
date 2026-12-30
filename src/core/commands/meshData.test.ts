@@ -364,6 +364,8 @@ const cuboidWriters = ids(`
  * to be looked at.
  */
 const others = ids(`
+  scene.add_sweep scene.add_lathe scene.add_loft scene.add_extrusion
+  curve.add curve.update curve.get curve.points curve.convert
   armature.create armature.get armature.add_bones armature.update_bones armature.rename_bone armature.delete_bones armature.set_root_bone
   armature.enter armature.exit armature.select_bones
   pose.set pose.get pose.reset

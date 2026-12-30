@@ -42,11 +42,11 @@ const PATH_PARAM = /^(path|file|filePath|sourcePath|folder|output|outputPath|sav
 
 /** Whether the values given name a place on disk (`preferences.set` with a skin or assets path, for one). */
 export const paramsNamePath = (params: Record<string, unknown>): boolean => Object.keys(params).some((name) => PATH_PARAM.test(name));
-/** Commands whose parameters reach the file system under other names, and everything that runs code. */
-const PATH_COMMANDS = new Set(['library.move']);
+/** Commands whose parameters reach the file system under other names (a profile can be an .svg file), and everything that runs code. */
+const PATH_COMMANDS = new Set(['library.move', 'scene.add_sweep', 'scene.add_loft', 'curve.add', 'curve.update']);
 
 export function takesFilePath(commandId: string): boolean {
-  if (commandId.startsWith('script.') || PATH_COMMANDS.has(commandId)) return true;
+  if (commandId.startsWith('script.') || commandId.startsWith('generator.') || PATH_COMMANDS.has(commandId)) return true;
   return Object.keys(bindableCommand(commandId)?.params.shape ?? {}).some((name) => PATH_PARAM.test(name));
 }
 

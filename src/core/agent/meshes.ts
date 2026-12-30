@@ -156,7 +156,7 @@ export function objectOfSpec(r: ResolvedSpec, name: string, id = newId()): Scene
 export function replacedBySpec(obj: SceneObject, r: ResolvedSpec): SceneObject {
   if (obj.instances) throw new Error(`"${obj.name}" is an instance set: replacing it with a mesh would throw away its instances. Use another name, or delete the set first.`);
   // The spec decides the shading too, so an angle or weighting of the old object does not stay behind.
-  const { meta: _old, asset: _asset, empty, ...rest } = withoutShadingFields(obj);
+  const { meta: _old, asset: _asset, curve: _curve, empty, ...rest } = withoutShadingFields(obj);
   return {
     ...rest,
     ...(empty && r.mesh.faces.length === 0 ? { empty } : {}),

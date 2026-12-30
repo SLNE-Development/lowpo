@@ -4,6 +4,7 @@
 import { z } from 'zod';
 import { animationWarning, evaluateTrack } from '../animation';
 import { mapClipTracks } from '../clips';
+import { movedPath } from '../curve';
 import { assertOwnMesh } from '../assets/refs';
 import { shadingFields } from '../mesh/normals';
 import { describeBounds, objectWorldBounds, worldBounds, type Bounds } from '../bounds';
@@ -246,7 +247,7 @@ function mirrorInPlace(state: DocState, ids: readonly string[], axis: number, pi
  * the world axis (L), and since F * R * S = (F * R * L) * S * L with F * R * L a proper rotation, the
  * transform stays a plain position / rotation / scale with the scale unchanged.
  */
-function mirrorObject(obj: SceneObject, axis: number, pivot: Vec3): Pick<SceneObject, 'transform' | 'mesh' | 'modifiers'> {
+function mirrorObject(obj: SceneObject, axis: number, pivot: Vec3): Pick<SceneObject, 'transform' | 'mesh' | 'modifiers' | 'curve'> {
   const l = mirroredLocalAxis(obj.transform, axis);
   const positions = obj.mesh.positions.map((v, i) => (i % 3 === l ? -v + 0 : v));
   // The array modifier's step is mirrored with the mesh: offset and pivot along the mirrored local axis (a
@@ -267,6 +268,7 @@ function mirrorObject(obj: SceneObject, axis: number, pivot: Vec3): Pick<SceneOb
     transform: mirrorTransform(obj.transform, axis, pivot, l),
     mesh: flipAll({ ...obj.mesh, positions }),
     modifiers,
+    ...movedPath(obj.curve, (p) => p.map((v, i) => (i === l ? -v + 0 : v)) as Vec3),
   };
 }
 
@@ -402,7 +404,7 @@ export const sceneOpsCommands = [
         const mesh: PolyMesh = { ...obj.mesh, positions };
         // Not withTransform: the object does not turn in the world, the mesh takes over what the transform loses,
         // so a world-space array offset is still the same world vector (its local form changes exactly like the mesh).
-        changed.push({ ...obj, transform: kept, mesh: determinant(m) < 0 ? flipAll(mesh) : mesh });
+        changed.push({ ...obj, transform: kept, mesh: determinant(m) < 0 ? flipAll(mesh) : mesh, ...movedPath(obj.curve, (v) => applyMat(m, ...v).map(tidy) as Vec3) });
       }
       // The objects themselves do not move, so neither do their children.
       if (changed.length > 0) updateDocState(ctx, (s) => stateWithObjects(s, changed), { children: 'stay' });

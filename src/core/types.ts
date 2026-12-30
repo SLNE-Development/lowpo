@@ -242,10 +242,58 @@ export interface SceneObject {
   readonly empty?: EmptyDisplay;
   /** Present on armatures (core/rig): objects without geometry (`mesh` has no faces) that hold bones. Free documents only. */
   readonly armature?: Armature;
+  /**
+   * Present on curve objects (core/curve.ts): `mesh` is derived from it, or has no faces when the curve is only a path.
+   * Editing the mesh by other means drops the curve. Free documents only, never on empties, armatures or placed assets.
+   */
+  readonly curve?: Curve;
   /** Meshes bound to an armature: its deformation is applied after all modifiers (core/rig/skinning.ts). Dropped when the armature object is gone. */
   readonly skin?: { readonly armatureId: string; readonly enabled?: boolean };
   /** Only with `parentId`, an armature: the bone (id) this object is attached to. Dropped when the parent or the bone is gone. */
   readonly parentBone?: string;
+}
+
+export const curveKinds = ['bezier', 'spline', 'poly'] as const;
+
+/** A control point of a curve, in the object's own space. */
+export interface CurvePoint {
+  readonly position: Vec3;
+  /** Bézier handles as offsets from the point; absent = smooth, from the neighbouring points. */
+  readonly in?: Vec3;
+  readonly out?: Vec3;
+  /** Size of the surface here, default 1. */
+  readonly scale?: number;
+  /** Turn of the profile about the curve in degrees, default 0. */
+  readonly tilt?: number;
+}
+
+/** What is built along a curve. */
+export type CurveSurface = (
+  | { readonly type: 'tube'; readonly radius: number; readonly segments: number }
+  | {
+      readonly type: 'profile';
+      /** Filled outlines ([x, y] in meters, x right and y up seen along the curve) ... */
+      readonly shapes?: readonly { readonly outer: readonly (readonly [number, number])[]; readonly holes: readonly (readonly (readonly [number, number])[])[] }[];
+      /** ... or an open line that gives a sheet. */
+      readonly line?: readonly (readonly [number, number])[];
+    }
+) & {
+  /** false = the ends stay open. */
+  readonly caps?: false;
+  /** Texture coordinates of the surface, default 'meters'. */
+  readonly uv?: 'meters' | 'unit' | 'none';
+};
+
+/** An editable curve (core/curve.ts). */
+export interface Curve {
+  /** bezier: with handles; spline: smooth through all points; poly: straight pieces. */
+  readonly kind: (typeof curveKinds)[number];
+  readonly points: readonly CurvePoint[];
+  readonly closed: boolean;
+  /** Pieces per segment between two points. */
+  readonly resolution: number;
+  /** Absent = only a path, without faces. */
+  readonly surface?: CurveSurface;
 }
 
 /** The bones of an armature object and its static pose. */
@@ -905,6 +953,8 @@ export interface ImportedScene {
     empty?: EmptyDisplay;
     /** An armature: kept although it has no faces. Its bones have the ids that `mesh.weights` of the objects bound to it use. */
     armature?: Armature;
+    /** The curve `mesh` was made from; one without a surface is kept although it has no faces. */
+    curve?: Curve;
     /** `key` of the armature object that deforms this mesh (`mesh.weights` names the bones of that armature); dropped if it is not part of the scene. */
     skinKey?: string;
     meta?: Readonly<Record<string, MetaValue>>;

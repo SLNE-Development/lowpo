@@ -1,5 +1,17 @@
 /** English titles of the commands of core/commands/surface.ts (spread into `commandTitles`). */
 export const surfaceTitles: Record<string, string> = {
+  'uv.project_world': 'Project UVs in Meters',
+  'uv.density': 'Measure Texel Density',
+  'uv.density_map': 'Texel Density Map',
+  'uv.set_density': 'Equalize Texel Density',
+  'uv.align_faces': 'Align Texture on Faces',
+  'uv.place_image': 'Place Image on Faces',
+  'uv.check_text': 'Check Signs',
+  'scene.add_decal': 'Add Decal',
+  'uv.trim_define': 'Define Trim Regions',
+  'uv.trim_list': 'List Trim Regions',
+  'uv.trim_template': 'Create Trim Sheet',
+  'uv.trim_apply': 'Apply Trim to Faces',
   'colors.fill': 'Fill Vertex Colors',
   'colors.paint': 'Paint Vertex Colors',
   'colors.gradient': 'Vertex Color Gradient',

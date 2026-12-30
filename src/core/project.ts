@@ -64,6 +64,8 @@ const textureSchema = z
     link: textureLinkSchema.optional(),
     // Flipbook animation (a vertical strip of square frames).
     animation: z.object({ frametime: z.number().int().min(1).max(100000), interpolate: z.boolean() }).optional(),
+    // Named areas of a trim sheet or atlas.
+    regions: z.array(z.object({ name: z.string().min(1), rect: z.tuple([z.number(), z.number(), z.number(), z.number()]) })).optional(),
   })
   .superRefine((texture, ctx) => {
     const problem = textureProblem(texture);

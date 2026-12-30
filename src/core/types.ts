@@ -87,6 +87,15 @@ export interface Texture {
    * played in order. Written as the texture's `.png.mcmeta` on export.
    */
   readonly animation?: TextureAnimation;
+  /** Named areas of a trim sheet or atlas (uv.trim_*), in the order they were defined. */
+  readonly regions?: readonly TextureRegion[];
+}
+
+/** A named rectangle of a texture. */
+export interface TextureRegion {
+  readonly name: string;
+  /** Pixels from the TOP left corner of the image: x, y, width, height. */
+  readonly rect: readonly [number, number, number, number];
 }
 
 /** Playback of a flipbook texture, as Minecraft's `.mcmeta` "animation" section. */

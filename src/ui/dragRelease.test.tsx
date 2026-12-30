@@ -34,8 +34,14 @@ beforeEach(() => {
 
 const app = () => store.useApp.getState();
 const run = async <T,>(id: string, params?: unknown) => (await store.execute(id, params)) as T;
-/** Lets everything queued on the command queue finish. */
-const settle = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 100))));
+/** Lets everything queued on the command queue finish: a command waits for those before it, however slow the machine is. */
+const settle = () =>
+  act(async () => {
+    for (let round = 0; round < 5; round++) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await store.execute('document.list', {});
+    }
+  });
 const switchTo = (id: string) => act(async () => void (await store.execute('document.switch', { id })));
 
 async function mount<T>(hook: () => T): Promise<() => T> {

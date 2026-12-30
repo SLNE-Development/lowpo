@@ -7,6 +7,8 @@ license = "MIT"
 repository = "https://github.com/slne-development/lowpo"
 edition = "2024"
 rust-version = "1.94"
+# The second program is `lowpo-cli` (src/bin), the command line as a console program.
+default-run = "lowpo"
 
 [lib]
 name = "lowpo_lib"
@@ -45,8 +47,11 @@ minisign-verify = "0.3"
 tauri-plugin-single-instance = "2"
 
 # Saving: the access list of a file that is replaced, and removing a temporary file (`files/atomic.rs`).
+# The command line: consoles and job objects (`cli.rs`, `process_job.rs`).
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_JobObjects", "Win32_System_Threading"] }
+# The version wry uses: noticing that the hidden page of the command line crashed (`cli.rs`).
+webview2-com = "0.39"
 
 # Since git2 0.21 its HTTPS support uses OpenSSL on macOS too. The macOS runner has no OpenSSL for the
 # x86_64 half of the universal build, so it is built from source there; Linux keeps the system library.

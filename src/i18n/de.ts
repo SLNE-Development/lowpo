@@ -1021,6 +1021,9 @@ export const de = {
     changedOnDiskTitle: 'Datei auf dem Datenträger geändert',
     changedOnDiskText: (name: string) =>
       `Die Datei von „${name}“ wurde geändert, seit du sie geöffnet oder zuletzt gespeichert hast (zum Beispiel durch einen Pull, ein anderes Programm oder ein anderes Lowpo-Fenster). Wenn du jetzt speicherst, ersetzt das die neuere Version.`,
+    fileLockedTitle: 'Datei ist gesperrt',
+    fileLockedText: (name: string, agent: string) =>
+      `Der Agent „${agent}“ arbeitet gerade an der Datei von „${name}“ und hat sie dafür gesperrt. Wenn du jetzt speicherst, kann seine Arbeit verloren gehen.`,
     overwrite: 'Überschreiben',
     saveAsOther: 'Speichern unter…',
   },

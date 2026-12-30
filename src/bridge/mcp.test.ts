@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { commands } from '../core/commands';
 import { addDoc, createAppState, createDoc } from '../core/state';
-import { buildManifest, splitDocumentId, workedDocument } from './mcp';
+import { buildManifest, splitAgent, splitDocumentId, workedDocument } from './mcp';
 
 interface Schema {
   type: string;
@@ -37,6 +37,15 @@ describe('MCP manifest', () => {
     const add = manifest.find((entry) => entry.id === 'scene.add_primitive')!.inputSchema as Schema;
     expect(Object.keys(add.properties)).toEqual(expect.arrayContaining(['type', 'name', 'position', 'groupId', 'materialId', 'documentId']));
     expect(add.required).toEqual(['type']);
+  });
+});
+
+describe('splitAgent', () => {
+  it('takes the name of the AI client out of the params of every tool', () => {
+    for (const entry of buildManifest()) expect((entry.inputSchema as { properties: Record<string, unknown> }).properties.agent, entry.id).toMatchObject({ type: 'string' });
+    expect(splitAgent('scene.select_all', { agent: ' roofs ', x: 1 })).toEqual({ params: { x: 1 }, agent: 'roofs' });
+    expect(splitAgent('scene.select_all', { x: 1 })).toEqual({ params: { x: 1 } });
+    expect(() => splitAgent('scene.select_all', { agent: 5 })).toThrow('agent must be a name');
   });
 });
 

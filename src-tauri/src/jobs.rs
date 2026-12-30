@@ -14,7 +14,7 @@ use tauri_plugin_opener::OpenerExt;
 use crate::batch;
 use crate::bridge::Bridge;
 use crate::shares;
-use crate::tools::{self, ToolOutput};
+use crate::tools::{self, ForAgent, ToolOutput};
 
 /// Event the frontend listens to for native jobs: `{ jobId, phase: "start" | "progress" | "end", ... }`.
 pub const JOB_EVENT: &str = "jobs://native";
@@ -93,17 +93,21 @@ pub fn take_async(args: &mut Value) -> Result<bool, String> {
 /// is the answer of this call, as without `async`, because no job exists for it.
 pub async fn spawn(bridge: Arc<Bridge>, mut args: Value) -> ToolOutput {
   let job_id = new_id();
+  let agent = match tools::take_agent(&mut args) {
+    Ok(agent) => agent,
+    Err(message) => return ToolOutput::error(message),
+  };
   if let Some(map) = args.as_object_mut() {
     map.insert("jobId".into(), json!(job_id));
   }
-  let plan = match batch::prepare(bridge.as_ref(), args).await {
+  let plan = match batch::prepare(&ForAgent { inner: bridge.as_ref(), agent: agent.clone() }, args).await {
     Ok(plan) => plan,
     Err(output) => return output,
   };
   let id = job_id.clone();
   tauri::async_runtime::spawn(async move {
     // The batch reports its own end.
-    batch::run_plan(bridge.as_ref(), plan).await;
+    batch::run_plan(&ForAgent { inner: bridge.as_ref(), agent }, plan).await;
     forget(&id);
   });
   let value = json!({

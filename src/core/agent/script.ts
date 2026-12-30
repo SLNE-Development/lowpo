@@ -9,6 +9,7 @@ import type { AnyCommand, CommandContext } from '../commands/registry';
 import { updateDocState } from '../commands/registry';
 import { withRollback } from '../commands/rollback';
 import { targetContext } from '../commands/targeting';
+import { folderOf, isAbsolutePath, resolvePath } from '../fileJobs/paths';
 import { resolveObjectId } from '../refs';
 import { addMeshes, meshSpecSchema } from './meshes';
 import { emitAgentEvent } from './events';
@@ -57,12 +58,51 @@ export function scriptSceneSummary(state: DocState) {
   };
 }
 
+/** Where a script finds the files it includes. */
+export interface ScriptFiles {
+  /** Folder of the script itself; null for inline code. */
+  folder: string | null;
+  /** More folders to look in, in this order. */
+  include: readonly string[];
+  /** Rejects if the file does not exist. */
+  read(path: string): Promise<string>;
+}
+
+/** The file `path` names in a script: next to the file that asks (`./`, `../`), or in one of the include folders. */
+async function includeFile(files: ScriptFiles | undefined, path: string, from: string | null): Promise<{ path: string; code: string }> {
+  if (!files) throw new Error('Including files needs the desktop app');
+  const folder = from === null ? files.folder : folderOf(from);
+  const folders = isAbsolutePath(path) ? [''] : [...(folder === null ? [] : [folder]), ...files.include];
+  if (folders.length === 0) throw new Error(`include "${path}": inline code has no folder of its own; give the folder in "include" or use an absolute path`);
+  const tried = folders.map((base) => {
+    const full = resolvePath(base, path);
+    return /\.m?js$/i.test(full) ? full : `${full}.js`;
+  });
+  for (const candidate of tried) {
+    const code = await files.read(candidate).catch(() => null);
+    if (code !== null) return { path: candidate, code };
+  }
+  throw new Error(`include "${path}": no such file (looked for ${tried.join(', ')})`);
+}
+
+/** The names of the objects the params of a failed command mean, for its error message. */
+function namesOfTargets(state: DocState, params: unknown): string {
+  if (typeof params !== 'object' || params === null) return '';
+  const { id, ids, objectId } = params as Record<string, unknown>;
+  const refs = [id, objectId, ...(Array.isArray(ids) ? ids : [])].filter((ref): ref is string => typeof ref === 'string');
+  const names = refs.map((ref) => (Object.hasOwn(state.objects, ref) ? state.objects[ref].name : ref));
+  if (names.length === 0) return '';
+  return ` on ${names.slice(0, 3).map((name) => `"${name}"`).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}`;
+}
+
+const reason = (error: unknown): string => (error instanceof z.ZodError ? `invalid parameters: ${z.prettifyError(error)}` : error instanceof Error ? error.message : String(error));
+
 /**
  * The handler for one script run in `ctx` (the document the script works in). Commands run directly - not
  * through the command queue (the script itself is the running command) and without undo steps of their own:
  * the whole script is one undo step.
  */
-export function createScriptHost(ctx: CommandContext, lookup: (name: string) => AnyCommand | undefined, stats: ScriptStats): ScriptHandler {
+export function createScriptHost(ctx: CommandContext, lookup: (name: string) => AnyCommand | undefined, stats: ScriptStats, files?: ScriptFiles): ScriptHandler {
   const log = (level: 'log' | 'warn' | 'error', text: string) => {
     if (stats.logs.length < MAX_SCRIPT_LOGS) stats.logs.push({ level, text });
     else if (stats.logs.length === MAX_SCRIPT_LOGS) stats.logs.push({ level: 'warn', text: `... more output is left out (only the first ${MAX_SCRIPT_LOGS} lines are kept)` });
@@ -79,9 +119,15 @@ export function createScriptHost(ctx: CommandContext, lookup: (name: string) => 
         const state = activeDoc(ctx.get()).state;
         return state.objects[resolveObjectId(state, String(request.id))];
       }
+      case 'include':
+        return includeFile(files, String(request.path), request.from);
       case 'addMeshes': {
         const parsed = itemsSchema.safeParse(request.items);
-        if (!parsed.success) throw new Error(`addMeshes: invalid items:\n${z.prettifyError(parsed.error)}`);
+        if (!parsed.success) {
+          const at = parsed.error.issues[0]?.path[0];
+          const item = typeof at === 'number' && Array.isArray(request.items) ? (request.items[at] as { name?: unknown } | null) : null;
+          throw new Error(`addMeshes: invalid items${typeof item?.name === 'string' ? `, first "${item.name}" (item ${String(at)})` : ''}:\n${z.prettifyError(parsed.error)}`);
+        }
         let ids: string[] = [];
         updateDocState(ctx, (state) => {
           const result = addMeshes(state, parsed.data);
@@ -99,7 +145,12 @@ export function createScriptHost(ctx: CommandContext, lookup: (name: string) => 
         checkTarget(def, request.params, activeDoc(ctx.get()).id);
         const doc = activeDoc(ctx.get());
         if (!commandAllowedIn(def.id, def.formats, docFormat(doc.state))) throw new Error(`${def.id} is not available in this document`);
-        const params = def.params.parse(request.params ?? {});
+        // Taken before the command runs: a rollback or the command itself may remove what the ids mean.
+        const targets = namesOfTargets(doc.state, request.params);
+        const failed = (error: unknown) => new Error(`${def.id}${targets}: ${reason(error)}`, { cause: error });
+        const checked = def.params.safeParse(request.params ?? {});
+        if (!checked.success) throw failed(checked.error);
+        const params = checked.data;
         const before = activeDoc(ctx.get()).state.order.length;
         // A script may catch the error and go on: the failed command must leave nothing behind.
         const attempt = withRollback(def, ctx);
@@ -114,7 +165,7 @@ export function createScriptHost(ctx: CommandContext, lookup: (name: string) => 
             // may be written any more. The command's error is what the caller needs to see.
             if (!(rollbackError instanceof Error) || rollbackError.message !== SCRIPT_ENDED) throw rollbackError;
           }
-          throw error;
+          throw failed(error);
         }
         stats.commands++;
         stats.objectsAdded += Math.max(0, activeDoc(ctx.get()).state.order.length - before);
@@ -157,7 +208,7 @@ export interface ScriptSession {
  * means to end the run for good - after `end()` a command that is still working (a slow import, a command the
  * script did not await) can no longer change anything, so a rollback is final.
  */
-export function createScriptSession(base: CommandContext, docId: string, lookup: (name: string) => AnyCommand | undefined, stats: ScriptStats): ScriptSession {
+export function createScriptSession(base: CommandContext, docId: string, lookup: (name: string) => AnyCommand | undefined, stats: ScriptStats, files?: ScriptFiles): ScriptSession {
   const bound = targetContext(base, docId);
   let ended = false;
   const created = new Set<string>();
@@ -175,6 +226,7 @@ export function createScriptSession(base: CommandContext, docId: string, lookup:
   const synchronous = <T extends CommandContext['services']>(services: T): T => ({ ...services, uvUnwrap: null, synchronousJobs: true });
   const ctx: CommandContext = {
     services: synchronous(bound.services),
+    ...(bound.agent === undefined ? {} : { agent: bound.agent }),
     root: {
       services: synchronous(real.services),
       get: () => real.get(),
@@ -189,7 +241,7 @@ export function createScriptSession(base: CommandContext, docId: string, lookup:
       bound.set(tracked(update));
     },
   };
-  const inner = createScriptHost(ctx, lookup, stats);
+  const inner = createScriptHost(ctx, lookup, stats, files);
   const running = new Set<Promise<unknown>>();
   const host: ScriptHandler = (request) => {
     if (ended) return request.op === 'log' ? Promise.resolve(null) : Promise.reject(new Error('The script has ended'));
@@ -229,11 +281,15 @@ export function createScriptSession(base: CommandContext, docId: string, lookup:
 }
 
 /** What one stdout line of a Python script means. */
-export type PythonLine = { kind: 'command'; command: string; params: unknown } | { kind: 'log'; text: string };
+export type PythonLine =
+  | { kind: 'command'; command: string; params: unknown; id?: number; line?: number }
+  | { kind: 'request'; request: ScriptRequest; id: number; line?: number }
+  | { kind: 'log'; text: string };
 
 /**
- * A line `{"tool": "scene_add_mesh", "params": {...}}` (or `"command"` instead of `"tool"`) is a command;
- * everything else is console output.
+ * A line `{"tool": "scene_add_mesh", "params": {...}}` (or `"command"` instead of `"tool"`) is a command. With an
+ * `"id"` the script waits for the answer; then `"op"` can also ask for the scene (python/lowpo/editor.py). `"line"` is
+ * the line of the script. Everything else is console output.
  */
 export function parsePythonLine(line: string): PythonLine {
   const text = line.replace(/\r$/, '');
@@ -242,39 +298,14 @@ export function parsePythonLine(line: string): PythonLine {
     try {
       const value = JSON.parse(trimmed) as Record<string, unknown>;
       const command = typeof value.tool === 'string' ? value.tool : typeof value.command === 'string' ? value.command : null;
-      if (command) return { kind: 'command', command, params: value.params ?? {} };
+      const call = { ...(typeof value.id === 'number' ? { id: value.id } : {}), ...(typeof value.line === 'number' ? { line: value.line } : {}) };
+      if (command) return { kind: 'command', command, params: value.params ?? {}, ...call };
+      if (call.id !== undefined && value.op === 'state') return { kind: 'request', request: { op: 'state' }, ...call, id: call.id };
+      if (call.id !== undefined && value.op === 'getObject') return { kind: 'request', request: { op: 'getObject', id: String(value.object) }, ...call, id: call.id };
+      if (call.id !== undefined && value.op === 'addMeshes') return { kind: 'request', request: { op: 'addMeshes', items: value.items }, ...call, id: call.id };
     } catch {
       // Not JSON after all: plain output.
     }
   }
   return { kind: 'log', text };
 }
-
-/**
- * The `lowpo` module a Python script can import: `lowpo.args`, `lowpo.call(tool, **params)`,
- * `lowpo.add_meshes(items)` and `lowpo.log(...)`. Commands are printed as NDJSON; the editor runs them
- * in order while the script is still running. One way only: a script cannot read results.
- */
-export const PYTHON_MODULE = `"""Lowpo scripting helpers (generated by Lowpo)."""
-import json as _json
-import os as _os
-import sys as _sys
-
-args = _json.loads(_os.environ.get("LOWPO_ARGS", "null"))
-
-
-def call(tool, **params):
-    """Runs a Lowpo tool, e.g. call("scene_add_primitive", type="cube"). Results are not returned."""
-    _sys.stdout.write(_json.dumps({"tool": tool, "params": params}) + "\\n")
-    _sys.stdout.flush()
-
-
-def add_meshes(items):
-    """Adds many meshes in one step: items are dicts with the parameters of scene_add_mesh."""
-    call("scene_add_meshes", items=list(items))
-
-
-def log(*values):
-    _sys.stdout.write(" ".join(str(v) for v in values) + "\\n")
-    _sys.stdout.flush()
-`;

@@ -99,17 +99,20 @@ export function resolveParams(name: string, params: Readonly<Record<string, Gene
 /** The file's code as a script body with a seeded Math.random (args.seed), followed by `tail`. */
 function wrap(code: string, tail: string): string {
   if (/^\s*(export|import)\b(?!\s*\()/m.test(code)) throw new Error('A generator file is a plain script: remove "import" and "export"');
-  return `const seeded = (() => {
-  let a = args.seed >>> 0;
-  return Object.create(Math, { random: { value: () => {
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  } } });
-})();
-return await (async (Math) => {
-${code}
+  // All before the code is on its first line: errors name the lines of the file.
+  const start = [
+    'const seeded = (() => {',
+    'let a = args.seed >>> 0;',
+    'return Object.create(Math, { random: { value: () => {',
+    'a = (a + 0x6d2b79f5) | 0;',
+    'let t = Math.imul(a ^ (a >>> 15), 1 | a);',
+    't = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;',
+    'return ((t ^ (t >>> 14)) >>> 0) / 4294967296;',
+    '} } });',
+    '})();',
+    'return await (async (Math) => {',
+  ].join(' ');
+  return `${start} ${code}
 ;if (typeof generator !== 'object' || generator === null) throw new Error('The file has no "const generator = { name, params, ... }"');
 if (typeof build !== 'function') throw new Error('The file has no "async function build(p, lowpo)"');
 ${tail}

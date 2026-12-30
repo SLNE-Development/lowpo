@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
-use crate::files;
+use crate::{file_locks, files};
 
 /// Most files one call lists.
 const MAX_FILES: usize = 200_000;
@@ -151,9 +151,24 @@ pub async fn batch_read_bytes(path: String) -> Result<tauri::ipc::Response, Stri
   Ok(tauri::ipc::Response::new(files::read_bytes_limited(&path).await?))
 }
 
+/// Refuses a file another agent has locked, or one that is not as old as it was when it was read (`expected`:
+/// milliseconds since 1970, 0 for a file that did not exist).
+fn writable(path: &str, agent: Option<&str>, expected: Option<u64>) -> Result<(), String> {
+  file_locks::check(path, agent)?;
+  let Some(expected) = expected else { return Ok(()) };
+  match describe(Path::new(path)) {
+    Some(now) if now.modified != expected => Err(format!(
+      "\"{path}\" was changed on disk by somebody else since it was read. Nothing was written; read it again, or pass overwrite: true where the tool has it."
+    )),
+    None if expected != 0 => Err(format!("\"{path}\" was deleted or moved since it was read. Nothing was written.")),
+    _ => Ok(()),
+  }
+}
+
 #[tauri::command]
-pub async fn batch_write_text(path: String, contents: String) -> Result<(), String> {
+pub async fn batch_write_text(path: String, contents: String, agent: Option<String>, expected: Option<u64>) -> Result<(), String> {
   require(&path, &TEXT_WRITE_EXTENSIONS)?;
+  writable(&path, agent.as_deref(), expected)?;
   if files::extension(&path) == "lowpo" {
     return files::write_bytes(&path, &files::encode_project(&contents)).await;
   }
@@ -161,8 +176,9 @@ pub async fn batch_write_text(path: String, contents: String) -> Result<(), Stri
 }
 
 #[tauri::command]
-pub async fn batch_write_bytes(path: String, base64: String) -> Result<(), String> {
+pub async fn batch_write_bytes(path: String, base64: String, agent: Option<String>) -> Result<(), String> {
   require(&path, &BYTES_WRITE_EXTENSIONS)?;
+  writable(&path, agent.as_deref(), None)?;
   files::write_bytes(&path, &files::decode_base64(&base64)?).await
 }
 
@@ -183,6 +199,20 @@ mod tests {
     assert!(matches("/a/sea_?.obj", "/a/sea_1.obj"));
     assert!(!matches("/a/sea_?.obj", "/a/sea_.obj"));
     assert!(matches("/a/**", "/a/b/c"));
+  }
+
+  #[test]
+  fn a_file_somebody_else_changed_is_not_written() {
+    let dir = crate::testing::TempDir::new("batch-expected");
+    let path = dir.file("a.lowpo", "x");
+    let time = describe(Path::new(&path)).unwrap().modified;
+    writable(&path, None, None).unwrap();
+    writable(&path, None, Some(time)).unwrap();
+    assert!(writable(&path, None, Some(time - 1)).unwrap_err().contains("changed on disk"));
+    // Written although it was not there when the work began.
+    assert!(writable(&path, None, Some(0)).is_err());
+    writable(&dir.path("new.lowpo"), None, Some(0)).unwrap();
+    assert!(writable(&dir.path("gone.lowpo"), None, Some(time)).is_err());
   }
 
   #[test]

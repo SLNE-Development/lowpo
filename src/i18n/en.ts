@@ -986,6 +986,9 @@ export const en: Dictionary = {
     changedOnDiskTitle: 'File changed on disk',
     changedOnDiskText: (name) =>
       `The file of “${name}” was changed since you opened or last saved it (for example by a pull, another program or another Lowpo window). Saving now replaces that newer version.`,
+    fileLockedTitle: 'File is locked',
+    fileLockedText: (name, agent) =>
+      `The agent “${agent}” is working on the file of “${name}” and has locked it. Saving now may undo its work.`,
     overwrite: 'Overwrite',
     saveAsOther: 'Save As…',
   },

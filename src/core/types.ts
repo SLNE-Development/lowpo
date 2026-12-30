@@ -6,6 +6,7 @@ import type { JobService } from './jobs';
 import type { UpdateService } from './update';
 import type { AgentToolsService } from './agent/service';
 import type { BatchService } from './batch/service';
+import type { FileJobsService } from './fileJobs/service';
 import type { SnapshotService } from './capture/service';
 import type { ExportTarget } from './exportOnSave';
 import type { MinecraftAssetsService } from './minecraftAssets';
@@ -919,6 +920,11 @@ export interface HistoryStep {
   readonly time: number;
   /** The document as it was created or opened, by `command`. */
   readonly origin?: true;
+  /** The AI client that made the change, if it gave its name; `key` tells its steps apart. */
+  readonly agent?: string;
+  readonly key?: string;
+  /** The steps a history.undo_agent took back, by key. */
+  readonly undid?: readonly string[];
 }
 
 export interface Doc {
@@ -1400,6 +1406,8 @@ export interface Services {
   meshWorker?: MeshWorkerService | null;
   /** Model files on disk for commands that work on many of them without opening tabs (src/batch; core/batch/testing.ts in tests). */
   batch?: BatchService | null;
+  /** Journals, backups, file locks and worker processes (src/batch/fileJobs.ts; core/fileJobs/testing.ts in tests). */
+  fileJobs?: FileJobsService | null;
   /** Pictures of any document state, open or not, without the viewport (src/snapshots; core/capture/service.ts). */
   snapshots?: SnapshotService | null;
   /** Set where a command's later steps need its result and a rollback must take it back (scripts, transactions): automatic weights are computed in the call, whatever `autoWeights` is. */

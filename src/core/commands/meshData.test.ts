@@ -548,6 +548,8 @@ const others = ids(`
   export.file export.gltf export.on_save render.unity_preview
   measure.distance measure.opening measure.thickness measure.surface measure.stairs model.diff
   scene.align scene.distribute scene.snap scene.drop anchor.add anchor.list anchor.remove anchor.join
+  files.run files.export files.stale_exports files.index files.search files.similar
+  file.lock file.unlock file.locks history.undo_agent
   font.list
   group.create group.ungroup group.delete group.rename group.move group.select group.set_visible group.list
   history.undo history.redo history.list history.goto history.begin_transaction history.commit_transaction

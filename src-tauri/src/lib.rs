@@ -2,6 +2,9 @@ mod agent_tools;
 mod batch;
 mod batch_files;
 mod bridge;
+mod cli;
+mod file_jobs;
+mod file_locks;
 mod files;
 mod fonts;
 mod git;
@@ -10,13 +13,16 @@ mod mac_menu;
 mod mcassets;
 mod mcp;
 mod model_files;
+mod process_job;
 mod projects;
+mod python_package;
 mod shares;
 #[cfg(test)]
 mod testing;
 mod texlib;
 mod tools;
 mod updater;
+mod workers;
 mod workspace;
 mod workspace_tools;
 mod github;
@@ -35,18 +41,28 @@ fn started_with(files: Vec<String>) -> Vec<String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-  let startup = updater::file_arguments(&std::env::args().collect::<Vec<_>>(), &std::env::current_dir().unwrap_or_default());
+  // Started with a verb of the command line: one command without a window, next to a running editor.
+  let call = cli::invocation();
+  let mut context = tauri::generate_context!();
   let startup_files = updater::StartupFiles::default();
-  startup_files.add(started_with(startup));
-  let builder = tauri::Builder::default();
-  // Tauri's default menu ends the app on Cmd+Q without asking the window (`mac_menu.rs`).
-  #[cfg(target_os = "macos")]
-  let builder = builder.menu(mac_menu::build).on_menu_event(mac_menu::handle);
-  builder
+  let mut builder = tauri::Builder::default();
+  if call.is_some() {
+    // It creates its own, hidden one.
+    context.config_mut().app.windows.clear();
+  } else {
+    let startup = updater::file_arguments(&std::env::args().collect::<Vec<_>>(), &std::env::current_dir().unwrap_or_default());
+    startup_files.add(started_with(startup));
+    // Tauri's default menu ends the app on Cmd+Q without asking the window (`mac_menu.rs`).
+    #[cfg(target_os = "macos")]
+    {
+      builder = builder.menu(mac_menu::build).on_menu_event(mac_menu::handle);
+    }
     // A second start (double-click on a .lowpo file while Lowpo runs) hands its files to the running editor.
-    .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+    builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
       updater::open_files(app, started_with(updater::file_arguments(&args, std::path::Path::new(&cwd))));
-    }))
+    }));
+  }
+  builder
     .plugin(tauri_plugin_dialog::init())
     // Only for its scope, to which the dialog plugin adds what the user picked. It gets no `fs:`
     // permission in `capabilities`, so the webview can call none of its commands.
@@ -56,6 +72,7 @@ pub fn run() {
     .manage(mcassets::McAssetsState::default())
     .manage(updater::UpdaterState::default())
     .manage(startup_files)
+    .manage(workers::Workers::default())
     // A (re)loading editor page has lost what it was asked: fail those calls and send nothing until it registers again.
     .on_page_load(|webview, payload| {
       if webview.label() == bridge::MAIN_WINDOW
@@ -65,7 +82,14 @@ pub fn run() {
         bridge.page_loading();
       }
     })
-    .setup(|app| {
+    .setup(move |app| {
+      let settings = app.path().app_config_dir()?;
+      file_locks::init(&settings);
+      app.manage(workspace::init(&settings));
+      app.manage(texlib::init(&settings));
+      if let Some(call) = call {
+        return cli::setup(app, call);
+      }
       let picked = app.try_fs_scope().ok_or("The file system plugin is not set up")?;
       picked.listen(|event| {
         if let tauri::scope::fs::Event::PathAllowed(path) = event {
@@ -80,9 +104,7 @@ pub fn run() {
             .build(),
         )?;
       }
-      app.manage(workspace::init(&app.path().app_config_dir()?));
-      app.manage(texlib::init(&app.path().app_config_dir()?));
-      let token = mcp::load_or_create_token(&app.path().app_config_dir()?.join("mcp-token"))?;
+      let token = mcp::load_or_create_token(&settings.join("mcp-token"))?;
       let bridge = Arc::new(Bridge::new(app.handle().clone(), token));
       app.manage(bridge.clone());
       mcp::start(bridge);
@@ -181,8 +203,27 @@ pub fn run() {
       agent_tools::script_read_file,
       agent_tools::script_python_info,
       agent_tools::script_run_python,
+      agent_tools::script_reply,
+      cli::cli_request,
+      cli::cli_note,
+      cli::cli_print,
+      cli::cli_next_line,
+      cli::cli_stdin,
+      cli::cli_exit,
+      workers::worker_start,
+      workers::worker_send,
+      workers::worker_stop,
+      file_jobs::file_jobs_append,
+      file_jobs::file_jobs_read,
+      file_jobs::file_jobs_copy,
+      file_jobs::file_jobs_hash,
+      file_jobs::file_jobs_data_path,
+      file_locks::file_locks_take,
+      file_locks::file_locks_release,
+      file_locks::file_locks_list,
+      file_locks::file_locks_check,
     ])
-    .build(tauri::generate_context!())
+    .build(context)
     .expect("error while running Lowpo")
     .run(|_app, _event| {
       // macOS does not pass opened files as arguments but as an event.

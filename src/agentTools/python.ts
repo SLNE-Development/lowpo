@@ -2,7 +2,6 @@
 // `script://line` events while the script runs.
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { PYTHON_MODULE } from '../core/agent/script';
 import type { AgentToolsService, PythonInfo } from '../core/agent/service';
 
 interface PythonRun {
@@ -31,10 +30,12 @@ export const python: NonNullable<AgentToolsService['python']> = {
     const runId = crypto.randomUUID();
     let received = 0;
     let wake: (() => void) | null = null;
+    // A script that has ended does not need its answer any more.
+    const reply = (line: string) => void invoke('script_reply', { runId, line }).catch((error: unknown) => console.warn('Script: an answer was not delivered', error));
     const unlisten = await listen<{ runId: string; line: string }>('script://line', (event) => {
       if (event.payload.runId !== runId) return;
       received++;
-      onLine(event.payload.line);
+      onLine(event.payload.line, reply);
       wake?.();
     });
     try {
@@ -43,7 +44,7 @@ export const python: NonNullable<AgentToolsService['python']> = {
         code: request.code ?? null,
         file: request.file ?? null,
         args: request.args ?? null,
-        module: PYTHON_MODULE,
+        include: request.include ?? null,
         timeoutMs: request.timeoutMs,
       });
       // Events and the command's answer travel separately: wait until every line has arrived. As long as lines

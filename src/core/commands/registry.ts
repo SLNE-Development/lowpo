@@ -10,7 +10,7 @@ import { textureProblem } from '../materials';
 import { syncCuboids } from '../minecraft/cuboid';
 import { repairRig } from '../rig/edit';
 import { pruneRig } from '../rig/rigMode';
-import { activeDoc, own, withDoc } from '../state';
+import { activeDoc, newId, own, withDoc } from '../state';
 import type { AppState, Doc, DocFormat, DocState, HistoryStep, Services } from '../types';
 import { withRollback } from './rollback';
 
@@ -20,6 +20,8 @@ export interface CommandContext {
   services: Services;
   /** The context a document-targeted one was made from (targeting.ts). */
   root?: CommandContext;
+  /** The name an AI client gave itself (`agent` of the call): file locks and history.undo_agent go by it. */
+  agent?: string;
 }
 
 /**
@@ -127,6 +129,9 @@ function checkNewImages(before: Readonly<Record<string, Doc>>, after: Readonly<R
   }
 }
 
+/** What an undo step notes about the AI client that made it. */
+export const agentStep = (ctx: CommandContext): Pick<HistoryStep, 'agent' | 'key'> => (ctx.agent === undefined ? {} : { agent: ctx.agent, key: newId() });
+
 /**
  * Validates params, runs the command and records undo history for every document it changed. A command that
  * throws leaves the documents as they were (rollback.ts).
@@ -161,7 +166,7 @@ export async function runCommand(def: AnyCommand, ctx: CommandContext, rawParams
         const prev = before[doc.id];
         if (prev && prev.state !== doc.state) {
           const detail = stepDetail(params, result, prev.state, doc.state);
-          const step: HistoryStep = detail === undefined ? { command: def.id, time } : { command: def.id, detail, time };
+          const step: HistoryStep = { command: def.id, ...(detail === undefined ? {} : { detail }), time, ...agentStep(ctx) };
           next = withDoc(next, {
             ...doc,
             dirty: true,

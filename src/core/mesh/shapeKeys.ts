@@ -4,8 +4,6 @@ import type { PolyMesh, ShapeKey } from '../types';
 
 /** Values may overshoot a little, as in other tools. */
 export const MAX_SHAPE_VALUE = 10;
-/** Offsets below this are noise of a file. */
-export const NO_OFFSET = 1e-7;
 
 /** `mesh` with these shape keys; the field is left out without any. */
 export function withShapes(mesh: PolyMesh, shapes: readonly ShapeKey[] | undefined): PolyMesh {

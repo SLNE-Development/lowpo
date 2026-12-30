@@ -1,7 +1,7 @@
 // Levels of detail of a model that may consist of several meshes: pure, so that it can run in a worker. DOM-free.
 import type { PolyMesh, Vec3 } from '../types';
 import { pickFaces } from './faceMaterials';
-import { decimate, looseParts, triangleCount } from './decimate';
+import { decimate, looseParts, shareTriangles, triangleCount } from './decimate';
 import { oneSidedDeviation, surfaceOf } from './nearest';
 
 export interface LodSource {
@@ -37,13 +37,13 @@ export interface LodLevel {
   largestDropped: number;
 }
 
-const scaled = (mesh: PolyMesh, [x, y, z]: Vec3): PolyMesh => {
+export const scaled = (mesh: PolyMesh, [x, y, z]: Vec3): PolyMesh => {
   if (x === 1 && y === 1 && z === 1) return mesh;
   const f = [x, y, z];
   return { ...mesh, positions: mesh.positions.map((v, i) => v * f[i % 3]) };
 };
 
-const unscaled = (mesh: PolyMesh, scale: Vec3): PolyMesh => scaled(mesh, scale.map((v) => 1 / (v || 1)) as unknown as Vec3);
+export const unscaled = (mesh: PolyMesh, scale: Vec3): PolyMesh => scaled(mesh, scale.map((v) => 1 / (v || 1)) as unknown as Vec3);
 
 interface Part {
   source: number;
@@ -103,22 +103,9 @@ export function buildLods(sources: readonly LodSource[], goals: readonly LodGoal
     const counts = kept.map(triangleCount);
     const available = counts.reduce((a, b) => a + b, 0);
     const wanted = goal.triangles === undefined && goal.ratio === undefined ? undefined : Math.round(Math.min(goal.triangles ?? Infinity, before * (goal.ratio ?? Infinity)));
-    let goals = wanted === undefined ? undefined : counts.map((n) => Math.min(n, (wanted * n) / Math.max(1, available)));
-    const run = (mesh: PolyMesh, n: number) => decimate(mesh, { maxError: goal.maxError, ...(goals ? { triangles: Math.floor(goals[n]) } : {}) }).mesh;
-    let done = kept.map(run);
-    // A mesh that cannot get as small as its share (its outline needs more) leaves less for the others.
-    for (let round = 0; round < 3 && goals && goal.maxError === undefined && kept.length > 1; round++) {
-      const now = done.map(triangleCount);
-      const excess = now.reduce((a, b) => a + b, 0) - wanted!;
-      if (excess <= Math.max(1, wanted! * 0.02)) break;
-      const give = now.map((n, i) => (n <= goals![i] ? n : 0));
-      const sum = give.reduce((a, b) => a + b, 0);
-      if (sum === 0) break;
-      const previous = goals;
-      goals = previous.map((n, i) => (give[i] > 0 ? Math.max(0, give[i] - (excess * give[i]) / sum) : n));
-      const next = goals;
-      done = done.map((mesh, i) => (next[i] === previous[i] ? mesh : run(kept[i], i)));
-    }
+    const force = goal.maxError === undefined;
+    const shares = wanted === undefined || available <= wanted ? undefined : kept.length === 1 ? [wanted] : shareTriangles(kept, wanted, force);
+    const done = kept.map((mesh, n) => (wanted !== undefined && !shares ? mesh : decimate(mesh, { maxError: goal.maxError, force, ...(shares ? { triangles: shares[n] } : {}) }).mesh));
 
     let deviation = 0;
     let sum = 0;

@@ -12,7 +12,8 @@ import { initModifiers } from '../modifiers/evaluate';
 import { serializeProject } from '../project';
 import { resolveObjectIds } from '../refs';
 import { cameraBasis, fitDistance } from '../screenshotViews';
-import { activeDoc, createDoc } from '../state';
+import { requireSheets, requireSnapshots } from '../capture/run';
+import { createDoc } from '../state';
 import type { DocState, ScreenshotCamera, Services, Vec3 } from '../types';
 import type { CommandContext } from './registry';
 
@@ -110,28 +111,25 @@ export interface Shot {
   label: string;
 }
 
-export const canPicture = (services: Services): boolean => !!services.viewport && !!services.agent;
+export const canPicture = (services: Services): boolean => !!services.snapshots && !!services.agent;
 
-/** The shots on one sheet, as base64 PNG. */
-export async function shotSheet(services: Services, documentId: string, shots: readonly Shot[], size: number, columns: number) {
-  const { viewport, agent } = services;
-  if (!viewport || !agent) throw new Error('Pictures need the desktop editor');
+/** The shots on one sheet, as base64 PNG. Drawn without a tab, so it works for files and documents in the background. */
+export async function shotSheet(services: Services, shots: readonly Shot[], size: number, columns: number) {
+  const snapshots = requireSnapshots(services);
+  const agent = requireSheets(services);
   const sheet = gridContactSheet(shots.length, size, size, columns);
   const tiles: ComposeTile[] = [];
   for (const [i, shot] of shots.entries()) {
     const { tile, image } = sheet.tiles[i];
-    const picture = await viewport.screenshot(
-      { width: image.width, height: image.height, view: 'current', camera: shot.camera, fit: false, onlyIds: shot.onlyIds, offscreen: true },
-      { id: documentId, state: { ...shot.state, selection: [], activeId: null, edit: null } },
-    );
-    tiles.push({ base64: picture.base64, tile, image, label: shot.label });
+    const { pictures } = await snapshots.render(shot.state, [shot.camera], { width: image.width, height: image.height, onlyIds: shot.onlyIds });
+    tiles.push({ base64: pictures[0].base64, tile, image, label: shot.label });
   }
   return agent.composeSheet({ width: sheet.width, height: sheet.height, labelHeight: sheet.labelHeight, fontSize: sheet.fontSize, tiles });
 }
 
 /** The picture as part of a command result; `saveTo` writes it instead. */
 export async function pictureResult(ctx: CommandContext, title: string, shots: readonly Shot[], size: number, columns: number, saveTo: string | undefined) {
-  const base64 = await shotSheet(ctx.services, activeDoc(ctx.get()).id, shots, size, columns);
+  const base64 = await shotSheet(ctx.services, shots, size, columns);
   if (saveTo) {
     await ctx.services.agent!.writePng(saveTo, base64);
     emitAgentEvent({ type: 'gallery', title, images: [{ label: title, path: saveTo }] });

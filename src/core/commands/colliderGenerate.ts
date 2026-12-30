@@ -210,7 +210,6 @@ export const colliderGenerate = defineCommand({
       if (p.ids) throw new Error('Pass either ids or files, not both');
       const { services } = ctx;
       const { files } = requireBatch(services);
-      const documentId = activeDoc(ctx.get())?.id ?? 'collider';
       return overFiles(ctx, {
         title: 'collider.generate',
         files: p.files,
@@ -227,7 +226,7 @@ export const colliderGenerate = defineCommand({
             warnings.push(...(await writeModel(services, file, next.state)));
             if (p.picture) {
               picture = `${target}.png`;
-              await services.agent!.writePng(picture, await shotSheet(services, documentId, shotsOf(built, next.state, next.ids.flat()), PICTURE, 2));
+              await services.agent!.writePng(picture, await shotSheet(services, shotsOf(built, next.state, next.ids.flat()), PICTURE, 2));
             }
           }
           return { models: built.models.map(reportOf), ...(p.dryRun ? {} : { output: file }), ...(picture ? { picture } : {}), ...(warnings.length > 0 ? { warnings: [...new Set(warnings)] } : {}) };

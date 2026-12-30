@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { isClosedManifold, volume } from '../modifiers/testing';
 import type { PolyMesh } from '../types';
-import { decimate, dropSmallParts, looseParts, triangleCount } from './decimate';
+import { decimate, dropSmallParts, looseParts, shareTriangles, triangleCount } from './decimate';
 import { concatMeshes } from './attributes';
 import { deviation, surfaceOf } from './nearest';
 import { faceNormal } from './polymesh';
@@ -158,6 +158,56 @@ describe('decimate', () => {
     expect(out).toMatchObject({ parts: 2, dropped: 1 });
     expect(out.mesh.faces).toHaveLength(6);
     expect(volume(out.mesh)).toBeCloseTo(volume(big), 9);
+  });
+});
+
+describe('stubborn meshes', () => {
+  /** Cubes in a row, each sharing one edge with the next. */
+  const chain = (n: number): PolyMesh => {
+    const cube = createPrimitive('cube');
+    const positions: number[] = [];
+    const faces: number[][] = [];
+    const known = new Map<string, number>();
+    for (let c = 0; c < n; c++) {
+      const at = Array.from({ length: 8 }, (_, v) => {
+        const place = [0, 1, 2].map((k) => cube.positions[v * 3 + k] + (k < 2 ? c : 0));
+        const key = place.map((x) => x.toFixed(6)).join();
+        if (!known.has(key)) {
+          known.set(key, positions.length / 3);
+          positions.push(...place);
+        }
+        return known.get(key)!;
+      });
+      for (const face of cube.faces) faces.push(face.map((v) => at[v]));
+    }
+    return { positions, faces };
+  };
+
+  it('takes bodies that share an edge as parts of their own', () => {
+    const mesh = chain(5);
+    expect(looseParts(mesh)).toHaveLength(5);
+    const out = decimate(mesh, { triangles: 40 });
+    expect(out.triangles).toBe(40);
+    expect(isClosedManifold(out.mesh)).toBe(true);
+  });
+
+  it('closes tunnels only when told to', () => {
+    const torus = createPrimitive('torus');
+    expect(decimate(torus, { triangles: 6 }).reached).toBe(false);
+    const forced = decimate(torus, { triangles: 6, force: true });
+    expect(forced.reached).toBe(true);
+    expect(forced.triangles).toBeGreaterThan(0);
+  });
+
+  it('shares triangles out by the detail and leaves none without', () => {
+    const plain = createPrimitive('uv_sphere', { segments: 48, rings: 24 });
+    const wavy = grid(40, 0.2);
+    const flat = grid(40);
+    const [a, b, c] = shareTriangles([plain, wavy, flat], 1200, false);
+    expect(a + b + c).toBeLessThanOrEqual(1200);
+    expect(a + b + c).toBeGreaterThan(1100);
+    expect(c).toBeLessThan(b);
+    expect(Math.min(a, b, c)).toBeGreaterThan(50);
   });
 });
 

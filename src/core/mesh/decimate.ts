@@ -4,9 +4,9 @@
 // sharp edges. A vertex on a line only slides along it, a corner of lines stays, and nothing collapses across. Where that
 // keeps a target out of reach, corners may move along their lines too (never across a face, so no border opens).
 import type { Edge, PolyMesh } from '../types';
-import { carry, type MeshSources, type VertexSource } from './attributes';
+import { carry, copiedSources, type MeshSources, type VertexSource } from './attributes';
 import { pickFaces } from './faceMaterials';
-import { deviation, meshTriangles } from './nearest';
+import { deviation, meshTriangles, surfaceArea } from './nearest';
 
 const BOUNDARY = 1;
 const MATERIAL = 2;
@@ -27,6 +27,11 @@ export interface DecimateOptions {
   ratio?: number;
   /** Largest distance between the old and the new surface, in units of the mesh. Checked on the finished mesh. */
   maxError?: number;
+  /**
+   * When the count cannot be reached otherwise, small holes and tunnels may close and thin places fold together (a woven hat
+   * seen from afar). The result can then have edges with more than two faces.
+   */
+  force?: boolean;
 }
 
 export interface Decimated {
@@ -49,8 +54,9 @@ export function decimate(mesh: PolyMesh, options: DecimateOptions): Decimated {
   const before = triangleCount(mesh);
   const target = options.triangles === undefined && options.ratio === undefined ? 0 : targetTriangles(before, options);
   if (before <= target || before === 0) return { mesh, before, triangles: before, reached: true };
+  const separate = untangle(mesh);
   const attempt = (goal: number): Decimated => {
-    const result = collapse(mesh, goal) ?? mesh;
+    const result = collapse(separate, goal, options.force === true) ?? mesh;
     const triangles = triangleCount(result);
     return { mesh: result, before, triangles, reached: target === 0 || triangles <= target };
   };
@@ -61,7 +67,7 @@ export function decimate(mesh: PolyMesh, options: DecimateOptions): Decimated {
   let best: Decimated = { mesh, before, triangles: before, reached: target === 0 };
   let fails = 0;
   for (let round = 0; round < 10; round++) {
-    const found = result.mesh === mesh ? 0 : deviation(mesh, result.mesh).max;
+    const found = result.mesh === mesh ? 0 : result.triangles === 0 ? Infinity : deviation(mesh, result.mesh).max;
     if (found <= allowed) {
       best = result;
       if (fails === 0 || found > allowed * 0.85) break;
@@ -84,32 +90,111 @@ export function extent(mesh: PolyMesh): number {
   return p.length === 0 ? 0 : Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
 }
 
-/** The faces of every connected part (joined by a vertex or by vertices in the same place), in the order of their first face. */
-export function looseParts(mesh: PolyMesh): number[][] {
-  const parent = Int32Array.from({ length: mesh.positions.length / 3 }, (_, i) => i);
-  const root = (v: number) => {
-    while (parent[v] !== v) v = parent[v] = parent[parent[v]];
-    return v;
+/** Union-find over 0 .. n - 1. */
+function groups(n: number) {
+  const parent = Int32Array.from({ length: n }, (_, i) => i);
+  const root = (i: number) => {
+    while (parent[i] !== i) i = parent[i] = parent[parent[i]];
+    return i;
   };
-  const places = new Map<string, number>();
-  for (let v = 0; v < parent.length; v++) {
-    const place = `${mesh.positions[v * 3]},${mesh.positions[v * 3 + 1]},${mesh.positions[v * 3 + 2]}`;
-    const first = places.get(place);
-    if (first === undefined) places.set(place, v);
-    else parent[v] = first;
-  }
-  for (const face of mesh.faces) {
-    const a = root(face[0]);
-    for (const v of face) parent[root(v)] = a;
-  }
-  const parts = new Map<number, number[]>();
+  return { root, join: (a: number, b: number) => void (parent[root(b)] = root(a)) };
+}
+
+/** The faces at every edge; vertices are numbered by `of`. */
+function facesAtEdges(mesh: PolyMesh, of: (v: number) => number): Map<number, number[]> {
+  const count = mesh.positions.length / 3;
+  const at = new Map<number, number[]>();
   mesh.faces.forEach((face, f) => {
-    const r = root(face[0]);
+    face.forEach((v, i) => {
+      const [a, b] = [of(v), of(face[(i + 1) % face.length])];
+      if (a === b) return;
+      const key = Math.min(a, b) * count + Math.max(a, b);
+      const list = at.get(key);
+      if (list) list.push(f);
+      else at.set(key, [f]);
+    });
+  });
+  return at;
+}
+
+/**
+ * The faces of every connected part, in the order of their first face. Faces are connected by an edge that only two of them
+ * have, also when its vertices are double: bodies that merely touch each other stay parts of their own.
+ */
+export function looseParts(mesh: PolyMesh): number[][] {
+  const places = new Map<string, number>();
+  const first = Array.from({ length: mesh.positions.length / 3 }, (_, v) => {
+    const place = `${mesh.positions[v * 3]},${mesh.positions[v * 3 + 1]},${mesh.positions[v * 3 + 2]}`;
+    const known = places.get(place);
+    if (known === undefined) places.set(place, v);
+    return known ?? v;
+  });
+  const { root, join } = groups(mesh.faces.length);
+  for (const list of facesAtEdges(mesh, (v) => first[v]).values()) if (list.length === 2) join(list[0], list[1]);
+  const parts = new Map<number, number[]>();
+  mesh.faces.forEach((_, f) => {
+    const r = root(f);
     const list = parts.get(r);
     if (list) list.push(f);
     else parts.set(r, [f]);
   });
   return [...parts.values()];
+}
+
+/**
+ * Bodies that share an edge get vertices of their own there, so that each can be simplified like a closed body. Where three
+ * faces meet in an edge (a fin on a surface) nothing changes. The same mesh when there is nothing to take apart.
+ */
+function untangle(mesh: PolyMesh): PolyMesh {
+  const count = mesh.positions.length / 3;
+  const edges = facesAtEdges(mesh, (v) => v);
+  const tangled = new Map<number, number[][]>();
+  for (const [key, list] of edges) {
+    if (list.length < 3) continue;
+    for (const v of [Math.floor(key / count), key % count]) {
+      const lists = tangled.get(v);
+      if (lists) lists.push(list);
+      else tangled.set(v, [list]);
+    }
+  }
+  if (tangled.size === 0) return mesh;
+  const around = new Map<number, number[]>([...tangled.keys()].map((v) => [v, []]));
+  mesh.faces.forEach((face, f) => face.forEach((v) => around.get(v)?.push(f)));
+  const faces = mesh.faces.map((face) => [...face]);
+  const origins = Array.from({ length: count }, (_, v) => v);
+  for (const [v, list] of around) {
+    const at = new Map(list.map((f, i) => [f, i]));
+    const { root, join } = groups(list.length);
+    for (const f of list) {
+      const face = mesh.faces[f];
+      const i = face.indexOf(v);
+      for (const w of [face[(i + 1) % face.length], face[(i + face.length - 1) % face.length]]) {
+        const both = edges.get(Math.min(v, w) * count + Math.max(v, w));
+        if (both?.length === 2) join(at.get(both[0])!, at.get(both[1])!);
+      }
+    }
+    // A sheet that has the shared edge only once would come open there.
+    for (const shared of tangled.get(v)!) {
+      const uses = new Map<number, number>();
+      for (const f of shared) uses.set(root(at.get(f)!), (uses.get(root(at.get(f)!)) ?? 0) + 1);
+      const odd = [...uses].filter(([, n]) => n !== 2).map(([r]) => r);
+      for (const r of odd) join(odd[0], r);
+    }
+    const copies = new Map<number, number>([[root(0), v]]);
+    list.forEach((f, i) => {
+      const r = root(i);
+      let copy = copies.get(r);
+      if (copy === undefined) {
+        copy = origins.length;
+        copies.set(r, copy);
+        origins.push(v);
+      }
+      if (copy !== v) faces[f][mesh.faces[f].indexOf(v)] = copy;
+    });
+  }
+  if (origins.length === count) return mesh;
+  const result: PolyMesh = { positions: origins.flatMap((v) => mesh.positions.slice(v * 3, v * 3 + 3)), faces, ...(mesh.uvs ? { uvs: mesh.uvs } : {}) };
+  return carry(mesh, result, () => copiedSources(origins, mesh.faces.map((_, f) => f)));
 }
 
 /** Leaves out connected parts whose bounding box diagonal is below `size`. */
@@ -200,8 +285,51 @@ class EdgeHeap {
   }
 }
 
-/** Collapses edges until `target` triangles are left or none is allowed any more; null when nothing could be collapsed. */
-function collapse(mesh: PolyMesh, target: number): PolyMesh | null {
+/**
+ * Shares `wanted` triangles out between meshes in the same units, so that all of them get about the same error: a smooth body
+ * gives up more triangles than a detailed one. Returns the number for each mesh.
+ */
+export function shareTriangles(meshes: readonly PolyMesh[], wanted: number, force: boolean): number[] {
+  const least = 4;
+  const logs = meshes.map((mesh) => {
+    const log: number[] = [];
+    collapse(untangle(mesh), least, force, log);
+    return log;
+  });
+  const counts = meshes.map(triangleCount);
+  // Half of the triangles go out by surface and count, or one intricate mesh would eat up the plain ones.
+  const areas = meshes.map(surfaceArea);
+  const [allCounts, allAreas] = [counts, areas].map((list) => list.reduce((a, b) => a + b, 0));
+  const floors = counts.map((n, i) => Math.min(n, Math.floor((wanted / 4) * (n / Math.max(1, allCounts) + (allAreas > 0 ? areas[i] / allAreas : 0)))));
+  const at = (limit: number) =>
+    logs.map((log, i) => {
+      // The costs only grow, so the last collapse within the limit is found by halving.
+      let lo = 0;
+      let hi = log.length / 2;
+      while (lo < hi) {
+        const middle = (lo + hi) >> 1;
+        if (log[middle * 2 + 1] <= limit) lo = middle + 1;
+        else hi = middle;
+      }
+      return Math.max(lo === 0 ? counts[i] : log[lo * 2 - 2], floors[i]);
+    });
+  const sum = (list: number[]) => list.reduce((a, b) => a + b, 0);
+  const costs = Float64Array.from(logs.flatMap((log) => log.filter((_, i) => i % 2 === 1))).sort();
+  let lo = 0;
+  let hi = costs.length;
+  while (lo < hi) {
+    const middle = (lo + hi) >> 1;
+    if (sum(at(costs[middle])) <= wanted) hi = middle;
+    else lo = middle + 1;
+  }
+  return lo === costs.length ? at(Infinity) : at(costs[lo]);
+}
+
+/**
+ * Collapses edges until `target` triangles are left or none is allowed any more; null when nothing could be collapsed.
+ * `log`: gets the number of triangles left and the largest error so far after every collapse.
+ */
+function collapse(mesh: PolyMesh, target: number, force: boolean, log?: number[]): PolyMesh | null {
   const count = mesh.positions.length / 3;
   const { triangles: corners, faceOf } = meshTriangles(mesh);
   const triangles = Int32Array.from(corners);
@@ -378,12 +506,16 @@ function collapse(mesh: PolyMesh, target: number): PolyMesh | null {
   let pz = 0;
   let share = 0;
   let relaxed = false;
+  let forced = false;
+  /** While forced: which vertices are one body, and the triangles each still has. */
+  let bodies: ReturnType<typeof groups> | null = null;
+  let bodyLeft: Int32Array | null = null;
 
   const evaluate = (a: number, b: number): number => {
     const ka = kind[a];
     const kb = kind[b];
     const line = ka > 0 && kb > 0 ? (lines.get(key(a, b)) ?? 0) : 0;
-    if (ka > 0 && kb > 0 && (line === 0 || line & LOCKED)) return Infinity;
+    if (ka > 0 && kb > 0 && (line === 0 || line & LOCKED) && !forced) return Infinity;
     if (ka === 2 && kb === 2 && !relaxed) return Infinity;
     for (let i = 0; i < 10; i++) q[i] = Q[a * 10 + i] + Q[b * 10 + i];
     const ax = P[a * 3];
@@ -404,7 +536,7 @@ function collapse(mesh: PolyMesh, target: number): PolyMesh | null {
       return end ? eb : ea;
     };
     if (ka !== kb) error = choose(kb > ka ? 1 : 0);
-    else if (ka === 2) error = choose(eb < ea ? 1 : 0);
+    else if (ka === 2 || (ka === 1 && line === 0)) error = choose(eb < ea ? 1 : 0);
     else {
       error = choose(eb < ea ? 1 : 0);
       const trace = q[0] + q[4] + q[7];
@@ -545,8 +677,10 @@ function collapse(mesh: PolyMesh, target: number): PolyMesh | null {
     const [a, b, t] = share === 1 ? [second, first, 0] : [first, second, share];
     const shared: number[] = [];
     for (const s of around[a]) if (triangles[s * 3] === b || triangles[s * 3 + 1] === b || triangles[s * 3 + 2] === b) shared.push(s);
-    if (shared.length === 0 || shared.length > 2) return false;
-    if (shared.length !== 2 && !(lines.get(key(a, b))! & BOUNDARY)) return false;
+    if (shared.length === 0 || (shared.length > 2 && !forced)) return false;
+    // No body disappears as a whole: what is too small to stay is left out by its size before.
+    if (forced && bodyLeft![bodies!.root(a)] <= 6) return false;
+    if (shared.length !== 2 && !forced && !(lines.get(key(a, b))! & BOUNDARY)) return false;
 
     // The link condition: other common neighbours would fold two surfaces onto each other.
     mark++;
@@ -562,9 +696,9 @@ function collapse(mesh: PolyMesh, target: number): PolyMesh | null {
         }
       }
     }
-    if (common !== shared.length) return false;
+    if (common !== shared.length && !forced) return false;
     const opposite = shared.map((s) => triangles[s * 3] + triangles[s * 3 + 1] + triangles[s * 3 + 2] - a - b);
-    for (const c of opposite) {
+    for (const c of forced ? [] : opposite) {
       if (around[c].length < 2) return false;
       if (around[c].length > 3) continue;
       const near = new Set<number>();
@@ -623,20 +757,37 @@ function collapse(mesh: PolyMesh, target: number): PolyMesh | null {
         }
       }
     }
-    for (const s of shared) {
+    const remove = (s: number) => {
       alive[s] = 0;
       left--;
+      if (bodyLeft) bodyLeft[bodies!.root(a)]--;
       for (let k = 0; k < 3; k++) {
         const list = around[triangles[s * 3 + k]];
         list.splice(list.indexOf(s), 1);
       }
-    }
+    };
+    shared.forEach(remove);
     for (const s of around[b]) {
       triangles[s * 3 + cornerOf(s, b)] = a;
       touched[s] = 1;
       around[a].push(s);
     }
     around[b] = [];
+    if (forced) {
+      // Triangles that now lie on each other: back to back both go, else one.
+      const known = new Map<string, number>();
+      for (const s of [...around[a]]) {
+        const at = cornerOf(s, a);
+        const [x, y] = [triangles[s * 3 + ((at + 1) % 3)], triangles[s * 3 + ((at + 2) % 3)]];
+        const back = known.get(`${y},${x}`);
+        if (back !== undefined) {
+          remove(back);
+          remove(s);
+          known.delete(`${y},${x}`);
+        } else if (known.has(`${x},${y}`)) remove(s);
+        else known.set(`${x},${y}`, s);
+      }
+    }
     stamp[a]++;
     stamp[b]++;
     if (onLine) {
@@ -648,6 +799,7 @@ function collapse(mesh: PolyMesh, target: number): PolyMesh | null {
   };
 
   const start = left;
+  let worst = 0;
   const entry: [number, number, number, number, number] = [0, 0, 0, 0, 0];
   while (left > target) {
     const round = left;
@@ -663,14 +815,21 @@ function collapse(mesh: PolyMesh, target: number): PolyMesh | null {
         heap.push(now, a, b, sa, sb);
         continue;
       }
-      tryCollapse(a, b);
+      if (tryCollapse(a, b) && log) log.push(left, (worst = Math.max(worst, forced ? now * 4 : now)));
     }
     if (left > round * 0.995) {
-      if (relaxed) break;
+      if (forced || (relaxed && !force)) break;
+      if (relaxed) {
+        forced = true;
+        bodies = groups(count);
+        bodyLeft = new Int32Array(count);
+        for (let t = 0; t < total; t++) if (alive[t]) for (const k of [1, 2]) bodies.join(triangles[t * 3], triangles[t * 3 + k]);
+        for (let t = 0; t < total; t++) if (alive[t]) bodyLeft[bodies.root(triangles[t * 3])]++;
+      }
       relaxed = true;
     }
   }
-  if (left === start) return null;
+  if (left === start || log) return null;
 
   // ---- The new mesh ----
   const intact = new Uint8Array(mesh.faces.length).fill(1);

@@ -10,7 +10,8 @@ import { isClosedManifold, volume } from '../modifiers/testing';
 import { bakeMatrix } from '../placement';
 import { parseProject, serializeProject } from '../project';
 import { activeDoc, createAppState, createDoc, emptyDocState } from '../state';
-import type { AppState, DocState, PolyMesh, SceneObject, ScreenshotOptions, Services, Vec3, ViewDocument } from '../types';
+import type { AppState, DocState, PolyMesh, SceneObject, ScreenshotCamera, Services, Vec3 } from '../types';
+import type { SnapshotOptions } from '../capture/service';
 import { commandsById } from '.';
 import { runCommand, type CommandContext } from './registry';
 
@@ -51,15 +52,15 @@ async function addMesh(name: string, mesh: PolyMesh, more: Partial<SceneObject> 
 
 /** Stand-ins that note what would have been drawn. */
 function pictures() {
-  const shots: { opts: ScreenshotOptions; doc: ViewDocument | undefined }[] = [];
+  const shots: { state: DocState; camera: ScreenshotCamera; opts: SnapshotOptions }[] = [];
   const written: string[] = [];
   const labels: string[] = [];
   services = {
     ...services,
-    viewport: {
-      screenshot: async (opts: ScreenshotOptions, doc?: ViewDocument) => {
-        shots.push({ opts, doc });
-        return { mimeType: 'image/png', base64: 'AAAA', width: opts.width, height: opts.height, views: [], backend: 'test' };
+    snapshots: {
+      render: async (drawn: DocState, views: ScreenshotCamera[], opts: SnapshotOptions) => {
+        shots.push({ state: drawn, camera: views[0], opts });
+        return { pictures: [{ name: '', camera: views[0], base64: 'AAAA' }] };
       },
     } as never,
     agent: {
@@ -168,11 +169,11 @@ describe('lod.generate', () => {
     expect(result.image).toEqual({ mimeType: 'image/png', base64: 'SHEET' });
     expect(labels).toEqual(['Original', expect.stringMatching(/^LOD1, \d+ tris$/), 'Original at 30 m', 'LOD1 at 30 m']);
     const far = shots[3];
-    const { position, target, fov } = far.opts.camera!;
+    const { position, target, fov } = far.camera;
     expect(Math.hypot(...position.map((v, i) => v - target[i]))).toBeCloseTo(30, 5);
     // As many pixels as on the screen: 2 m at 30 m are 2 / (2 * 30 * tan 30) * 1080 = 62 pixels.
     expect((2 / (2 * 30 * Math.tan((fov! * Math.PI) / 360))) * far.opts.height).toBeCloseTo(62.4, 0);
-    expect(far.doc!.state.objects[far.opts.onlyIds![0]].visible).toBe(true);
+    expect(far.state.objects[far.opts.onlyIds![0]].visible).toBe(true);
     expect((await run('lod.generate', { saveTo: 'C:/tmp/lod.png' })).picture).toBe('C:/tmp/lod.png');
     expect(written).toEqual(['C:/tmp/lod.png']);
   });
@@ -286,10 +287,10 @@ describe('collider.generate', () => {
     const id = await addMesh('Kiste', boxMesh([1, 1, 1]));
     const result = await run('collider.generate', {});
     expect(result.image.base64).toBe('SHEET');
-    const { doc, opts } = shots[0];
+    const { state: drawn, opts } = shots[0];
     expect(opts.onlyIds).toHaveLength(2);
     expect(opts.onlyIds).toContain(id);
-    expect(doc!.state.materials['collider-box']).toMatchObject({ alphaMode: 'blend' });
+    expect(drawn.materials['collider-box']).toMatchObject({ alphaMode: 'blend' });
     expect(state().materials['collider-box']).toBeUndefined();
 
     const batch = memoryBatch({ 'D:/kiste.lowpo': serializeProject(activeDoc(app)) });

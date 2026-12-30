@@ -5,7 +5,7 @@ import type { PolyMesh, Vec3 } from '../types';
 import { carry, type VertexSource } from './attributes';
 import { extent } from './decimate';
 import { latticeOf } from './lattice';
-import { deviation, meshTriangles, NearestSurface } from './nearest';
+import { deviation, meshTriangles, NearestSurface, surfaceArea } from './nearest';
 
 export interface RemeshOptions {
   faces: 'quads' | 'triangles';
@@ -29,13 +29,6 @@ export interface Remeshed {
 }
 
 export const MAX_REMESH_FACES = 500_000;
-
-export function surfaceArea(mesh: PolyMesh): number {
-  const { triangles } = meshTriangles(mesh);
-  let area = 0;
-  for (let t = 0; t < triangles.length; t += 3) area += Math.hypot(...normalOf(mesh.positions, triangles[t], triangles[t + 1], triangles[t + 2])) / 2;
-  return area;
-}
 
 /** The edge length that gives about `count` faces. */
 export const sizeForCount = (mesh: PolyMesh, faces: 'quads' | 'triangles', count: number): number => Math.sqrt((surfaceArea(mesh) / count) * (faces === 'quads' ? 0.92 : 2.31));

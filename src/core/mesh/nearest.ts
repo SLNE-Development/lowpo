@@ -206,7 +206,20 @@ let cz = 0;
 let cv = 0;
 let cw = 0;
 
-export const surfaceOf = (mesh: PolyMesh): NearestSurface => new NearestSurface(mesh.positions, meshTriangles(mesh).triangles);
+export function surfaceArea(mesh: PolyMesh): number {
+  const { triangles } = meshTriangles(mesh);
+  const p = mesh.positions;
+  let area = 0;
+  for (let t = 0; t < triangles.length; t += 3) {
+    const [a, b, c] = [triangles[t] * 3, triangles[t + 1] * 3, triangles[t + 2] * 3];
+    const [ux, uy, uz] = [p[b] - p[a], p[b + 1] - p[a + 1], p[b + 2] - p[a + 2]];
+    const [vx, vy, vz] = [p[c] - p[a], p[c + 1] - p[a + 1], p[c + 2] - p[a + 2]];
+    area += Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) / 2;
+  }
+  return area;
+}
+
+export const surfaceOf =(mesh: PolyMesh): NearestSurface => new NearestSurface(mesh.positions, meshTriangles(mesh).triangles);
 
 export interface Deviation {
   /** Largest distance found between the surfaces. */

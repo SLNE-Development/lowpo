@@ -399,6 +399,7 @@ const others = ids(`
   instances.evaluate instances.add_motion instances.clear_animation
   job.status job.cancel
   jobs.list jobs.clear_finished
+  lod.generate collider.generate
   material.import material.create material.update material.delete material.duplicate material.assign
   material.replace material.list
   mesh.select mesh.select_all mesh.select_none mesh.select_invert mesh.select_linked mesh.select_more

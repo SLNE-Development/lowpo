@@ -243,7 +243,6 @@ export const lodGenerate = defineCommand({
       if (p.picture && !canPicture(ctx.services)) throw new Error('Pictures need the desktop editor');
       const { services } = ctx;
       const { files } = requireBatch(services);
-      const documentId = activeDoc(ctx.get())?.id ?? 'lod';
       return overFiles(ctx, {
         title: 'lod.generate',
         files: p.files,
@@ -262,7 +261,7 @@ export const lodGenerate = defineCommand({
           if (p.picture && !p.dryRun) {
             const { state, perLevel } = withLevels(built.sources.flat, built, true);
             picture = `${folder}/${stem}_LODs.png`;
-            await services.agent!.writePng(picture, await shotSheet(services, documentId, shotsOf(built, state, perLevel, p), PICTURE, p.levels.length + 1));
+            await services.agent!.writePng(picture, await shotSheet(services, shotsOf(built, state, perLevel, p), PICTURE, p.levels.length + 1));
           }
           return {
             triangles: built.levels[0].before,

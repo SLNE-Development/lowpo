@@ -58,6 +58,7 @@ const TOOL_LIMITS: [(&[&str], Duration); 4] = [
       "export_file",
       "export_gltf",
       "import_file",
+      "mesh_remesh",
       "image_capture",
       "image_turntable",
       "image_flicker_test",
@@ -66,8 +67,8 @@ const TOOL_LIMITS: [(&[&str], Duration); 4] = [
   ),
   // Baking and converting whole folders of models run for minutes on dense scenes.
   (&["bake_ao", "bake_normal", "document_convert_models"], Duration::from_secs(600)),
-  // Pictures of many files.
-  (&["image_contact_sheet", "image_findings"], Duration::from_secs(1800)),
+  // Work on many files.
+  (&["image_contact_sheet", "image_findings", "lod_generate", "collider_generate"], Duration::from_secs(1800)),
 ];
 
 /// How long an MCP call of a frontend tool may take.

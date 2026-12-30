@@ -6,7 +6,8 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 
 use crate::batch;
-use crate::bridge::{CALL_TIMEOUT, Frontend, NO_ANSWER};
+use crate::bridge::{CALL_TIMEOUT, Frontend, NO_ANSWER, Reply};
+use crate::file_locks;
 use crate::files;
 use crate::workspace_tools;
 
@@ -467,6 +468,11 @@ pub fn native_tools() -> Vec<NativeTool> {
     },
   ];
   tools.extend(workspace_tools::tools());
+  for tool in &mut tools {
+    if let Some(Value::Object(properties)) = tool.input_schema.get_mut("properties") {
+      properties.insert(AGENT_FIELD.into(), json!({ "type": "string" }));
+    }
+  }
   tools
 }
 
@@ -477,7 +483,11 @@ pub async fn call<F: Frontend>(frontend: &F, tool: &str, mut args: Value) -> Too
     map.remove(batch::TRANSACTION_FIELD);
   }
   if tool == "batch" {
-    return batch::run(frontend, args).await;
+    let agent = match take_agent(&mut args) {
+      Ok(agent) => agent,
+      Err(message) => return ToolOutput::error(message),
+    };
+    return batch::run(&ForAgent { inner: frontend, agent }, args).await;
   }
   match call_single(frontend, tool, args).await {
     Ok(value) => ToolOutput { value, is_error: false, images: Vec::new() },
@@ -485,10 +495,56 @@ pub async fn call<F: Frontend>(frontend: &F, tool: &str, mut args: Value) -> Too
   }
 }
 
+/// Every tool takes an "agent": the name of who works, for file locks and undo per agent.
+const AGENT_FIELD: &str = "agent";
+
+/// Takes the agent out of the arguments, so that no tool has to know about it.
+pub fn take_agent(args: &mut Value) -> Result<Option<String>, String> {
+  match args.as_object_mut().and_then(|map| map.remove(AGENT_FIELD)) {
+    None | Some(Value::Null) => Ok(None),
+    Some(Value::String(name)) if !name.trim().is_empty() && name.chars().count() <= 100 => Ok(Some(name.trim().to_string())),
+    Some(_) => Err("\"agent\" must be a name of 1 to 100 characters".into()),
+  }
+}
+
+/// The editor as seen by the calls of one agent: every command it forwards carries the name.
+pub struct ForAgent<'a, F> {
+  pub inner: &'a F,
+  /// None: that of `inner`, if any.
+  pub agent: Option<String>,
+}
+
+impl<F: Frontend> Frontend for ForAgent<'_, F> {
+  fn command_id(&self, tool: &str) -> Option<String> {
+    self.inner.command_id(tool)
+  }
+
+  fn is_ready(&self) -> bool {
+    self.inner.is_ready()
+  }
+
+  fn call(&self, command: &str, mut params: Value, timeout: Duration) -> impl Future<Output = Reply> + Send {
+    if let (Some(agent), Value::Object(map)) = (&self.agent, &mut params) {
+      map.insert(AGENT_FIELD.into(), json!(agent));
+    }
+    self.inner.call(command, params, timeout)
+  }
+
+  fn notify(&self, event: &str, payload: Value) {
+    self.inner.notify(event, payload);
+  }
+
+  fn agent(&self) -> Option<&str> {
+    self.agent.as_deref().or_else(|| self.inner.agent())
+  }
+}
+
 pub const NESTED_BATCH: &str = "batch cannot be nested inside batch";
 
 /// Runs any tool except `batch`.
-pub async fn call_single<F: Frontend>(frontend: &F, tool: &str, args: Value) -> Result<Value, String> {
+pub async fn call_single<F: Frontend>(frontend: &F, tool: &str, mut args: Value) -> Result<Value, String> {
+  let agent = take_agent(&mut args)?.or_else(|| frontend.agent().map(str::to_string));
+  let frontend = &ForAgent { inner: frontend, agent };
   match tool {
     "file_save" => file_save(frontend, &args).await,
     "file_open" => file_open(frontend, &args).await,
@@ -523,6 +579,11 @@ pub fn unknown_tool<F: Frontend>(frontend: &F, tool: &str) -> String {
 /// Checks the arguments of a native tool as far as that is possible without touching the disk or the
 /// editor (used by `batch { validateOnly }`). Tools that are not native pass.
 pub fn check_native(tool: &str, args: &Value) -> Result<(), String> {
+  let mut own = None;
+  if args.get(AGENT_FIELD).is_some() {
+    take_agent(own.insert(args.clone()))?;
+  }
+  let args = own.as_ref().unwrap_or(args);
   match tool {
     "file_save" => SaveArgs::parse(args).map(drop),
     "file_open" => OpenArgs::parse(args).map(drop),
@@ -1001,8 +1062,10 @@ pub(crate) async fn file_save<F: Frontend>(frontend: &F, args: &Value) -> Result
 
 const EDITOR_BUSY: &str = "the editor did not respond in time. Try again in a moment.";
 
-/// Refused by the editor while a pull or branch switch is rewriting the project `path` is in.
+/// Refused while another agent has locked `path`, and by the editor while a pull or branch switch is rewriting the
+/// project it is in.
 async fn before_write<F: Frontend>(frontend: &F, path: &str) -> Result<(), String> {
+  file_locks::check(path, frontend.agent())?;
   let reply = frontend.call("projects.before_write", json!({ "paths": [path] }), CALL_TIMEOUT).await;
   reply.map(drop).map_err(|e| if e.contains(NO_ANSWER) { format!("Nothing was written: {EDITOR_BUSY}") } else { e })
 }
@@ -1097,6 +1160,7 @@ async fn finish_open<F: Frontend>(frontend: &F, path: &str, locked: Option<bool>
 
 async fn file_export<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, String> {
   let ExportArgs { path, format, selection_only, animations, clips, document_id } = ExportArgs::parse(args)?;
+  file_locks::check(path, frontend.agent())?;
 
   // A Minecraft model may be open as a document. Which one is exported is fixed now: the visible tab may change.
   let active = match document_id {
@@ -1333,6 +1397,9 @@ impl<'a> RenderArgs<'a> {
 
 async fn render_image<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, String> {
   let RenderArgs { path, return_image, params, timeout } = RenderArgs::parse(args)?;
+  if let Some(path) = path {
+    file_locks::check(path, frontend.agent())?;
+  }
   let mut rendered = frontend.call("render.image", params, timeout).await?;
   let mut result = json!({ "rendered": true });
   if let Some(path) = path {

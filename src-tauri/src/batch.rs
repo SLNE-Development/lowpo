@@ -904,6 +904,10 @@ impl<F: Frontend> Frontend for Tagged<'_, F> {
   fn notify(&self, event: &str, payload: Value) {
     self.inner.notify(event, payload);
   }
+
+  fn agent(&self) -> Option<&str> {
+    self.inner.agent()
+  }
 }
 
 /// Sorted indexes as ranges: `[1, 2, 3, 7]` -> `"1-3, 7"` (both ends included).

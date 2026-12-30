@@ -57,6 +57,10 @@ remembered camera, not the user's. Use activate: false when creating or opening 
 file_open) so you do not pull the user away from what they are looking at. Calls without documentId act on \
 whatever tab is visible at that moment. Only view_set_tool and view_set_shading, which change what the user \
 sees, refuse a document in the background (view_screenshot has its own shading option). \
+When several agents work at the same time, pass your own name as \"agent\" on every call (batch hands it on to its \
+commands): file_lock keeps the files you work on from being written by others, history_undo_agent takes back only \
+your own steps. A save is refused when the file changed on disk since you read it. \
+Many files at once: files_run, files_export, files_search. \
 Files (absolute paths): file_save / file_open for .lowpo project files; file_export writes .glb, .gltf, .obj \
 (+ .mtl and textures), .stl, .ply or .usdz; file_import reads .glb, .gltf, .obj, .stl, .ply or .fbx models and \
 .png / .jpg / .webp images as textures; scene_place_model puts a model file (also a .lowpo project) into the \

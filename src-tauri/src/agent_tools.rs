@@ -2,17 +2,18 @@
 //! regenerating the MCP token, reading script files, running Python scripts as subprocesses that print
 //! NDJSON command lines, and longer MCP timeouts for the agent tools that take a while.
 
-use std::io::{BufRead, BufReader, Read};
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex, mpsc};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::{Arc, LazyLock, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::bridge::{Bridge, CALL_TIMEOUT, MAIN_WINDOW};
-use crate::{files, mcp, tools};
+use crate::{files, mcp, python_package, tools};
 
 /// Event with one stdout line of a running Python script: `{ runId, line }`.
 pub const SCRIPT_LINE_EVENT: &str = "script://line";
@@ -25,7 +26,7 @@ const PYTHON_CANDIDATES: [&str; 3] = ["python", "python3", "py"];
 
 /// Time limits of the frontend tools that can take longer than the usual 30 s: (tool names, limit).
 /// Add a tool here when it works on whole scenes, many pictures or many files. Anything not listed gets `CALL_TIMEOUT`.
-const TOOL_LIMITS: [(&[&str], Duration); 3] = [
+const TOOL_LIMITS: [(&[&str], Duration); 4] = [
   // The calls of a transaction are never withdrawn (a batch sends them the same way): see `bridge::UNLIMITED`.
   (&["history_begin_transaction", "history_commit_transaction", "history_rollback_transaction"], crate::bridge::UNLIMITED),
   (
@@ -58,11 +59,16 @@ const TOOL_LIMITS: [(&[&str], Duration); 3] = [
       "export_file",
       "export_gltf",
       "import_file",
+      "files_search",
+      "files_similar",
+      "files_stale_exports",
     ],
     tools::FILE_TIMEOUT,
   ),
   // Baking and converting whole folders of models run for minutes on dense scenes.
   (&["bake_ao", "bake_normal", "document_convert_models"], Duration::from_secs(600)),
+  // Whole folders of files, called to wait for the end (they can also run as a job).
+  (&["files_run", "files_export", "files_index"], Duration::from_secs(3600)),
 ];
 
 /// How long an MCP call of a frontend tool may take.
@@ -158,24 +164,31 @@ pub struct PythonRun {
   pub lines: u64,
 }
 
-/// Runs `python -u <script>` with the helper module importable, hands every stdout line to `on_line` as it
-/// arrives, and kills the process after `timeout`.
-pub fn run_python(
-  executable: &str,
-  dir: &Path,
-  script: &Path,
-  args_json: &str,
-  timeout: Duration,
-  mut on_line: impl FnMut(String),
-) -> Result<PythonRun, String> {
-  let python_path = match std::env::var_os("PYTHONPATH") {
-    Some(existing) if !existing.is_empty() => {
-      let mut paths = vec![dir.to_path_buf()];
-      paths.extend(std::env::split_paths(&existing));
-      std::env::join_paths(paths).map_err(|e| e.to_string())?
-    }
-    _ => dir.as_os_str().to_os_string(),
-  };
+/// The standard input of the running scripts by run id: answers to their calls go there (`script_reply`).
+static INPUTS: LazyLock<Mutex<HashMap<String, Arc<Mutex<ChildStdin>>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// What a run is started with.
+pub struct PythonStart<'a> {
+  pub executable: &'a str,
+  /// Folder with the `lowpo` package.
+  pub dir: &'a Path,
+  pub script: &'a Path,
+  /// More folders to import from.
+  pub include: &'a [String],
+  pub args_json: &'a str,
+  pub timeout: Duration,
+}
+
+/// Runs `python -u <script>` with the `lowpo` package importable, hands its standard input to `on_start` and every
+/// stdout line to `on_line` as it arrives, and kills the process after `timeout`.
+pub fn run_python(start: &PythonStart, on_start: impl FnOnce(ChildStdin), mut on_line: impl FnMut(String)) -> Result<PythonRun, String> {
+  let PythonStart { executable, dir, script, include, args_json, timeout } = *start;
+  let mut paths = vec![dir.to_path_buf()];
+  paths.extend(include.iter().map(PathBuf::from));
+  if let Some(existing) = std::env::var_os("PYTHONPATH").filter(|existing| !existing.is_empty()) {
+    paths.extend(std::env::split_paths(&existing));
+  }
+  let python_path = std::env::join_paths(paths).map_err(|e| e.to_string())?;
   let mut child: Child = hidden(
     Command::new(executable)
       .arg("-u")
@@ -184,12 +197,13 @@ pub fn run_python(
       .env("PYTHONPATH", python_path)
       .env("PYTHONIOENCODING", "utf-8")
       .env("LOWPO_ARGS", args_json)
-      .stdin(Stdio::null())
+      .stdin(Stdio::piped())
       .stdout(Stdio::piped())
       .stderr(Stdio::piped()),
   )
   .spawn()
   .map_err(|e| format!("Could not start {executable}: {e}"))?;
+  on_start(child.stdin.take().ok_or("no stdin")?);
   let deadline = Instant::now() + timeout;
   let stdout = child.stdout.take().ok_or("no stdout")?;
   let mut stderr_pipe = child.stderr.take().ok_or("no stderr")?;
@@ -344,25 +358,28 @@ fn kill_tree(child: &mut Child) {
 }
 
 /// Runs a Python script (inline `code` or a `.py` file) for `script.run`. Every stdout line is emitted as
-/// `script://line` `{ runId, line }` to the editor window while the script runs.
+/// `script://line` `{ runId, line }` to the editor window while the script runs; `script_reply` answers.
+/// `include`: folders (absolute) modules are imported from.
 #[tauri::command]
-#[allow(clippy::too_many_arguments)]
 pub async fn script_run_python(
   app: AppHandle,
   run_id: String,
   code: Option<String>,
   file: Option<String>,
   args: Value,
-  module: String,
+  include: Option<Vec<String>>,
   timeout_ms: u64,
 ) -> Result<PythonRun, String> {
+  let include = include.unwrap_or_default();
+  if let Some(folder) = include.iter().find(|folder| !Path::new(folder).is_absolute() || !Path::new(folder).is_dir()) {
+    return Err(format!("\"{folder}\" in include is not an existing folder (absolute path)"));
+  }
   let (executable, _) = tauri::async_runtime::spawn_blocking(find_python)
     .await
     .map_err(|e| e.to_string())?
     .ok_or("No Python 3 found on the PATH (tried python, python3 and py)")?;
   let dir = run_dir(&run_id);
-  std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create \"{}\": {e}", dir.display()))?;
-  std::fs::write(dir.join("lowpo.py"), module).map_err(|e| e.to_string())?;
+  python_package::write_to(&dir).map_err(|e| format!("Could not create \"{}\": {e}", dir.display()))?;
   let script = match (code, file) {
     (Some(code), None) => {
       let path = dir.join("script.py");
@@ -379,22 +396,79 @@ pub async fn script_run_python(
   };
   let args_json = args.to_string();
   let timeout = Duration::from_millis(timeout_ms.clamp(100, 600_000));
-  let result = tauri::async_runtime::spawn_blocking(move || {
-    run_python(&executable, &dir, &script, &args_json, timeout, |line| {
-      let _ = app.emit_to(MAIN_WINDOW, SCRIPT_LINE_EVENT, json!({ "runId": run_id, "line": line }));
-    })
-    .inspect(|_| {
-      let _ = std::fs::remove_dir_all(&dir);
-    })
+  tauri::async_runtime::spawn_blocking(move || {
+    let start = PythonStart { executable: &executable, dir: &dir, script: &script, include: &include, args_json: &args_json, timeout };
+    let result = run_python(
+      &start,
+      |stdin| {
+        INPUTS.lock().unwrap().insert(run_id.clone(), Arc::new(Mutex::new(stdin)));
+      },
+      |line| {
+        let _ = app.emit_to(MAIN_WINDOW, SCRIPT_LINE_EVENT, json!({ "runId": run_id, "line": line }));
+      },
+    );
+    INPUTS.lock().unwrap().remove(&run_id);
+    let _ = std::fs::remove_dir_all(&dir);
+    result
   })
   .await
-  .map_err(|e| e.to_string())?;
-  result
+  .map_err(|e| e.to_string())?
+}
+
+/// Hands a running script one line: the answer to one of its calls. A script that has ended gets nothing.
+#[tauri::command]
+pub async fn script_reply(run_id: String, line: String) -> Result<(), String> {
+  let Some(input) = INPUTS.lock().unwrap().get(&run_id).cloned() else { return Ok(()) };
+  // A script that does not read makes the write wait until it ends or its time is over.
+  tauri::async_runtime::spawn_blocking(move || {
+    let mut stdin = input.lock().unwrap();
+    let _ = stdin.write_all(format!("{line}\n").as_bytes()).and_then(|()| stdin.flush());
+  })
+  .await
+  .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  /// A run nobody answers.
+  fn run_python(executable: &str, dir: &Path, script: &Path, args_json: &str, timeout: Duration, on_line: impl FnMut(String)) -> Result<PythonRun, String> {
+    super::run_python(&PythonStart { executable, dir, script, include: &[], args_json, timeout }, drop, on_line)
+  }
+
+  #[test]
+  fn scripts_get_answers_and_import_from_other_folders() {
+    let Some((python, _)) = find_python() else { return };
+    let dir = crate::testing::TempDir::new("python-answers");
+    python_package::write_to(&dir.0).unwrap();
+    std::fs::create_dir_all(dir.0.join("shared")).unwrap();
+    dir.file("shared/helpers.py", "kind = 'cube'\n");
+    let script = dir.file("ask.py", "import helpers, lowpo\nid = lowpo.call('scene_add_primitive', type=helpers.kind)['id']\nlowpo.log('got', id)\nlowpo.call('nope')\n");
+    let include = [dir.path("shared")];
+    let start = PythonStart { executable: &python, dir: &dir.0, script: script.as_ref(), include: &include, args_json: "null", timeout: Duration::from_secs(20) };
+    let input = std::cell::RefCell::new(None);
+    let mut lines = Vec::new();
+    let run = super::run_python(
+      &start,
+      |stdin| *input.borrow_mut() = Some(stdin),
+      |line| {
+        let answer = match lines.len() {
+          0 => "{\"id\":1,\"ok\":true,\"result\":{\"id\":\"a\"}}\n",
+          2 => "{\"id\":2,\"ok\":false,\"error\":\"Unknown command\"}\n",
+          _ => "",
+        };
+        input.borrow_mut().as_mut().unwrap().write_all(answer.as_bytes()).unwrap();
+        lines.push(line);
+      },
+    )
+    .unwrap();
+    let asked: Value = serde_json::from_str(&lines[0]).unwrap();
+    assert_eq!(asked, json!({ "tool": "scene_add_primitive", "params": { "type": "cube" }, "id": 1, "line": 2 }));
+    assert_eq!(lines[1], "got a");
+    assert_eq!(run.exit_code, Some(1));
+    assert!(run.stderr.contains("line 4") && run.stderr.contains("Unknown command"), "{}", run.stderr);
+  }
 
   #[test]
   fn slow_agent_tools_get_the_long_timeout() {

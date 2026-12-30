@@ -282,7 +282,7 @@ export class DocScene {
       if (faces) addFaceGroups(entry.geometry);
       // Assets with several parts show one material per part (core/assets; viewport/instancing.ts).
       const parts = faces ? null : this.partMaterials(app, state, obj, entry, highlight);
-      const surface = faces ?? parts ?? looks.surfaces.pick(app, state, obj, entry.geometry.hasUvs);
+      const surface = faces ?? parts ?? looks.surfaces.pick(app, state, obj, entry.geometry.hasUvs, entry.geometry.mesh.colors !== undefined);
       // Instance sets draw with one instanced mesh.
       if (obj.instances) this.syncInstances(entry, obj.instances);
       this.applyLook(entry, app.shading, highlight, edit !== null, surface);
@@ -368,7 +368,7 @@ export class DocScene {
     if (!obj.asset && entry.geometry.mesh.faceMaterials) {
       if (app.shading !== 'material' || app.workspace === 'uv') return null;
       return addFaceMaterialGroups(entry.geometry).map(
-        (id) => this.looks.surfaces.pick(app, state, { ...obj, materialId: id !== null && state.materials[id] ? id : obj.materialId }, entry.geometry.hasUvs) ?? this.looks.clay[highlight],
+        (id) => this.looks.surfaces.pick(app, state, { ...obj, materialId: id !== null && state.materials[id] ? id : obj.materialId }, entry.geometry.hasUvs, entry.geometry.mesh.colors !== undefined) ?? this.looks.clay[highlight],
       );
     }
     const asset = obj.asset ? state.assets?.[obj.asset.id] : undefined;
@@ -377,7 +377,7 @@ export class DocScene {
     if (app.shading !== 'material' || app.workspace === 'uv') return null;
     return asset.parts.map((part) => {
       const materialId = partMaterial(part, obj.asset?.overrides);
-      return this.looks.surfaces.pick(app, state, { ...obj, materialId }, entry.geometry.hasUvs) ?? this.looks.clay[highlight];
+      return this.looks.surfaces.pick(app, state, { ...obj, materialId }, entry.geometry.hasUvs, entry.geometry.mesh.colors !== undefined) ?? this.looks.clay[highlight];
     });
   }
 

@@ -1,4 +1,5 @@
 // Triangle data as loaders deliver it → PolyMesh.
+import { colorStep, isWhite } from '../core/mesh/cornerColors';
 import type { PolyMesh } from '../core/types';
 import { tidyFloat } from './bytes';
 
@@ -9,6 +10,8 @@ export interface SoupInput {
   indices: ArrayLike<number> | null;
   /** uv per vertex, or null. */
   uvs?: ArrayLike<number> | null;
+  /** Linear r, g, b, a per vertex, or null. All white counts as none. */
+  colors?: ArrayLike<number> | null;
   /** Only these triangles: first index position and number of indices (like three's geometry groups). */
   start?: number;
   count?: number;
@@ -72,6 +75,9 @@ export function soupToPolyMesh(input: SoupInput): { mesh: PolyMesh; dropped: num
   const positions: number[] = [];
   const faces: number[][] = [];
   const uvs: number[][] = [];
+  const colors: number[][] = [];
+  const colorIn = input.colors;
+  const cornerColors = (src: readonly number[]) => colors.push(src.flatMap((s) => [0, 1, 2, 3].map((k) => colorStep(Number(colorIn![s * 4 + k])))));
   const vertexOf = new Int32Array(coords.length / 3).fill(-1);
   /** The source vertex that every vertex of the mesh came from (the first one at its position). */
   const sources: number[] = [];
@@ -99,6 +105,7 @@ export function soupToPolyMesh(input: SoupInput): { mesh: PolyMesh; dropped: num
       continue;
     }
     faces.push(ids.map(vertex));
+    if (colorIn) cornerColors(src);
     if (uvIn) {
       const uv: number[] = [];
       for (const s of src) uv.push(...cornerUv(s));
@@ -116,6 +123,7 @@ export function soupToPolyMesh(input: SoupInput): { mesh: PolyMesh; dropped: num
       continue;
     }
     faces.push([vertex(a), vertex(b), vertex(c)]);
+    if (colorIn) cornerColors(src);
     if (uvIn) {
       const uv: number[] = [];
       for (const s of src) uv.push(...cornerUv(s));
@@ -124,7 +132,7 @@ export function soupToPolyMesh(input: SoupInput): { mesh: PolyMesh; dropped: num
   }
   // Which vertex of the mesh each source vertex became (-1: none, as it is unusable or no kept face uses it).
   const sourceVertices = Int32Array.from(weldOf, (id) => (id === -1 ? -1 : vertexOf[id]));
-  return { mesh: uvIn ? { positions, faces, uvs } : { positions, faces }, dropped, sources, sourceVertices };
+  return { mesh: { positions, faces, ...(uvIn ? { uvs } : {}), ...(colorIn && !isWhite(colors) ? { colors } : {}) }, dropped, sources, sourceVertices };
 }
 
 /**

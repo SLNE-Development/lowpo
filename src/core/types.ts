@@ -27,6 +27,11 @@ export interface PolyMesh {
    * (length = 2 * faces[f].length), v pointing up. Absent = the mesh has not been unwrapped.
    */
   readonly uvs?: readonly (readonly number[])[];
+  /**
+   * Optional vertex colours per face corner (core/mesh/cornerColors.ts): r, g, b, a for every corner of `faces[f]`, linear,
+   * 0..1. They multiply the material's base colour. Absent = white.
+   */
+  readonly colors?: readonly (readonly number[])[];
   /** Marked edges: [low, high] vertex pairs, sorted and unique; absent when there are none. */
   readonly seams?: readonly Edge[];
   readonly sharp?: readonly Edge[];
@@ -998,6 +1003,10 @@ export interface ImagingService {
   mergeDown(width: number, height: number, lower: PaintLayer, upper: PaintLayer): Promise<string>;
   /** True if every pixel of the texture inside the rectangle (texture pixels, y down) is fully transparent. */
   regionTransparent?(texture: Texture, rect: { x: number; y: number; width: number; height: number }): Promise<boolean>;
+  /** The texture's image as RGBA pixels, row 0 at the top (shared with a cache: read only). */
+  pixels?(texture: Texture): Promise<{ width: number; height: number; pixels: Uint8ClampedArray<ArrayBuffer> }>;
+  /** A PNG (base64) of RGBA pixels. The pixels must not be changed afterwards. */
+  encode?(pixels: Uint8ClampedArray<ArrayBuffer>, width: number, height: number): Promise<string>;
   /** Tangent-space normal map (OpenGL convention) from the image's luminance as height. */
   normalFromHeight(texture: Texture, strength: number, invert: boolean): Promise<string>;
   /**

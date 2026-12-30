@@ -240,7 +240,7 @@ function toManifoldCopies(m: ManifoldToplevel, mesh: PolyMesh, matrices: readonl
 export function boolean(mesh: PolyMesh, target: PolyMesh, targetMatrices: readonly Mat[], operation: BooleanOperation): PolyMesh {
   if (!lib) throw new Error('The boolean engine is still loading');
   // Only with data to carry: telling manifold the faces also keeps it from simplifying across them.
-  const tracked = [mesh.uvs, mesh.seams, mesh.sharp, target.seams, target.sharp].some((data) => data !== undefined);
+  const tracked = [mesh.uvs, mesh.seams, mesh.sharp, mesh.colors, mesh.faceMaterials, target.seams, target.sharp, target.colors].some((data) => data !== undefined);
   const id = tracked ? lib.Manifold.reserveIDs(2) : undefined;
   const a = toManifold(lib, mesh, null, 'The mesh', id);
   let b: Manifold | null = null;

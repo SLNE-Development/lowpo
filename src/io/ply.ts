@@ -2,6 +2,7 @@
 // coordinates stored per face stay per corner, which three's PLYLoader does not manage (it skips faces
 // with more than four corners). The file is untrusted: nothing is sized or looped by a count from it
 // before the count has been checked against the data that is left.
+import { srgbToLinear } from '../core/mesh/cornerColors';
 import type { ImportedScene } from '../core/types';
 import { FileError, tidyFloat } from './bytes';
 import { looksSmooth, soupToPolyMesh } from './soup';
@@ -175,7 +176,26 @@ const ATTRIBUTES = {
   position: [['x', 'px', 'posx'], ['y', 'py', 'posy'], ['z', 'pz', 'posz']],
   normal: [['nx', 'normalx'], ['ny', 'normaly'], ['nz', 'normalz']],
   uv: [['s', 'u', 'texture_u', 'tx'], ['t', 'v', 'texture_v', 'ty']],
+  color: [['red', 'r', 'diffuse_red'], ['green', 'g', 'diffuse_green'], ['blue', 'b', 'diffuse_blue']],
+  alpha: [['alpha', 'a', 'diffuse_alpha']],
 };
+
+/** What stands for 1 in a colour of this type: whole numbers use their full range, floats are 0..1. */
+const fullValue = (type: Type): number => (type === float32 || type === float64 ? 1 : type === uint8 ? 255 : type === uint16 ? 65535 : 2 ** (type.size * 8 - 1) - 1);
+
+/** Vertex colours as linear r, g, b, a: PLY holds sRGB by convention. */
+function linearColors(element: Element, color: Float64Array | undefined, alpha: Float64Array | undefined): Float32Array | null {
+  if (!color) return null;
+  const scaleOf = (names: string[]) => 1 / fullValue(element.properties.find((p) => names.includes(p.name) && !p.length)!.type);
+  const rgb = scaleOf(ATTRIBUTES.color[0]);
+  const a = alpha ? scaleOf(ATTRIBUTES.alpha[0]) : 1;
+  const out = new Float32Array((color.length / 3) * 4);
+  for (let i = 0; i < color.length / 3; i++) {
+    for (let k = 0; k < 3; k++) out[i * 4 + k] = srgbToLinear(Math.min(1, Math.max(0, color[i * 3 + k] * rgb)));
+    out[i * 4 + 3] = alpha ? alpha[i] * a : 1;
+  }
+  return out;
+}
 
 /** The values of each attribute the file has all components of. */
 function readVertices(body: Body, element: Element) {
@@ -260,6 +280,8 @@ export function readPly(bytes: Uint8Array<ArrayBuffer>, name: string): ImportedS
   }
   const { position, normal, uv } = vertices;
   if (!position) throw new FileError('The PLY file contains no geometry');
+  const vertexColors = linearColors(vertexElement!, vertices.color, vertices.alpha);
+  const cornerColors: number[] = [];
 
   // A face that names the same position twice in a row (a quad used as a triangle) loses the double corner.
   // Nearly all pairs are far apart: only numbers that differ by float noise are rounded to compare them.
@@ -298,6 +320,7 @@ export function readPly(bytes: Uint8Array<ArrayBuffer>, name: string): ImportedS
       kept.map((c) => {
         const v = corners[c];
         cornerPositions.push(position[v * 3], position[v * 3 + 1], position[v * 3 + 2]);
+        if (vertexColors) cornerColors.push(...vertexColors.subarray(v * 4, v * 4 + 4));
         if (own) cornerUvs.push(uvs[c * 2], uvs[c * 2 + 1]);
         else cornerUvs.push(uv ? uv[v * 2] : 0, uv ? uv[v * 2 + 1] : 0);
         return cornerUvs.length / 2 - 1;
@@ -309,6 +332,7 @@ export function readPly(bytes: Uint8Array<ArrayBuffer>, name: string): ImportedS
     positions: hasFaceUvs ? cornerPositions : position,
     indices: null,
     uvs: hasFaceUvs ? cornerUvs : (uv ?? null),
+    colors: hasFaceUvs && vertexColors ? cornerColors : vertexColors,
     polygons,
   });
   dropped += result.dropped;

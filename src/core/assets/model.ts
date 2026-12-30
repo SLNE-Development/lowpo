@@ -5,6 +5,7 @@
 // on the GPU (the viewport caches geometry by mesh identity), and project files store only the reference
 // (core/fileFormat.ts). Reloading an asset swaps the mesh of every instance at once.
 import { carry, concatMeshes, copiedSources } from '../mesh/attributes';
+import { turnedColors } from '../mesh/cornerColors';
 import { meshMaterials, splitByMaterial } from '../mesh/faceMaterials';
 import { shadingFields,shadingKey, shadingOf, withoutShadingFields } from '../mesh/normals';
 import { transformMatrix } from '../modifiers/boolean';
@@ -49,7 +50,7 @@ export function bakeTransform(mesh: PolyMesh, transform: Transform): PolyMesh {
     for (let c = uv.length / 2 - 1; c >= 0; c--) out.push(uv[c * 2], uv[c * 2 + 1]);
     return out;
   });
-  return { ...mesh, positions, faces, ...(uvs ? { uvs } : {}) };
+  return { ...mesh, positions, faces, ...(uvs ? { uvs } : {}), ...turnedColors(mesh, false) };
 }
 
 /** The faces `start .. start + count - 1` of a mesh as a mesh of their own (unused vertices dropped). */

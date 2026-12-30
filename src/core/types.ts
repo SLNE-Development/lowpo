@@ -39,12 +39,18 @@ export interface PolyMesh {
    * own material. Absent = every face shows the object's material. Never on asset meshes (assets have parts).
    */
   readonly faceMaterials?: readonly (string | null)[];
+  /** Named face selections (core/mesh/faceSelect.ts), carried through edits. Absent = none were saved. */
+  readonly selections?: FaceSelections;
   /**
    * Fixed normals per face corner (3 numbers each) of a smooth mesh. Only on meshes derived for drawing or exporting
-   * (one material's part of an object must keep the normals of the whole); never stored in a document.
+   * (one material's part of an object must keep the normals of the whole; the weighted normals modifier); never stored
+   * in a document.
    */
   readonly normals?: readonly (readonly number[])[];
 }
+
+/** Named face selections: name -> face indices, ascending. */
+export type FaceSelections = Readonly<Record<string, readonly number[]>>;
 
 /**
  * Skin weights of a mesh: `bones` are bone ids of an armature, `vertices[v]` = [index into `bones`, weight, ...]: 0 to 4
@@ -149,8 +155,38 @@ export interface Transform {
 /** An undirected edge as a vertex index pair with a < b. */
 export type Edge = readonly [number, number];
 
-export const modifierTypes = ['mirror', 'subdivision', 'array', 'boolean'] as const;
+export const modifierTypes = [
+  'mirror',
+  'subdivision',
+  'array',
+  'boolean',
+  'bevel',
+  'solidify',
+  'deform',
+  'shrinkwrap',
+  'lattice',
+  'displace',
+  'curve',
+  'weld',
+  'weighted_normals',
+] as const;
 export type ModifierType = (typeof modifierTypes)[number];
+
+export const solidifySides = ['in', 'out', 'both'] as const;
+export const deformations = ['bend', 'twist', 'taper'] as const;
+export const deformEnds = ['start', 'center', 'end'] as const;
+export const projections = ['nearest', 'normal', 'direction'] as const;
+export const latticeInterpolations = ['smooth', 'linear'] as const;
+export const displacePatterns = ['noise', 'texture'] as const;
+export const displaceDirections = ['normal', 'x', 'y', 'z'] as const;
+export const forwardAxes = ['x', '-x', 'z', '-z'] as const;
+export type AxisName = 'x' | 'y' | 'z';
+
+/** A moved control point of a lattice: `at` = its indices along x, y and z. */
+export interface LatticeHandle {
+  readonly at: Vec3;
+  readonly offset: Vec3;
+}
 
 export const booleanOperations = ['union', 'difference', 'intersect'] as const;
 export type BooleanOperation = (typeof booleanOperations)[number];
@@ -191,7 +227,100 @@ export type Modifier =
       readonly operation: BooleanOperation;
       /** The other object; null (or a missing object) makes the modifier a no-op. */
       readonly targetId: string | null;
+      /** 'close': open meshes are closed for the operation; the lids are taken off the object again. Absent = 'error'. */
+      readonly openMeshes?: 'error' | 'close';
+    })
+  | (ModifierBase & {
+      readonly type: 'bevel';
+      readonly width: number;
+      readonly segments: number;
+      /** Only edges whose faces meet at a sharper angle than this (degrees). */
+      readonly angle: number;
+    })
+  | (ModifierBase & {
+      readonly type: 'solidify';
+      readonly thickness: number;
+      readonly side: (typeof solidifySides)[number];
+      /** Close the gap along open edges. */
+      readonly rim: boolean;
+    })
+  | (ModifierBase & {
+      readonly type: 'deform';
+      readonly deformation: (typeof deformations)[number];
+      /** The local axis the shape is bent, twisted or tapered along. */
+      readonly axis: AxisName;
+      /** Bend: the axis it leans towards; null = x (y when `axis` is x). */
+      readonly toward: AxisName | null;
+      /** Bend and twist: degrees over the whole range. */
+      readonly angle: number;
+      /** Taper: the scale at the end that is not fixed. */
+      readonly factor: number;
+      /** The part of the bounding box along `axis` that is deformed, 0..1. */
+      readonly range: readonly [number, number];
+      /** Where the shape stays as it is. */
+      readonly fixed: (typeof deformEnds)[number];
+    })
+  | (ModifierBase & {
+      readonly type: 'shrinkwrap';
+      readonly targetId: string | null;
+      /** World meters between the surface and the mesh. */
+      readonly distance: number;
+      readonly projection: (typeof projections)[number];
+      /** Direction of the projection 'direction', along the axes of the object. */
+      readonly direction: Vec3;
+      /** 'direction': the shape keeps its depth instead of being pressed flat onto the surface. */
+      readonly keepDepth: boolean;
+      /** Vertices farther from the surface than this (world meters) stay; null = no limit. */
+      readonly maxDistance: number | null;
+      /** Only the vertices of this named selection; null = all. */
+      readonly selection: string | null;
+    })
+  | (ModifierBase & {
+      readonly type: 'lattice';
+      /** Control points along x, y and z. */
+      readonly divisions: Vec3;
+      readonly handles: readonly LatticeHandle[];
+      readonly interpolation: (typeof latticeInterpolations)[number];
+      /** The box the lattice fills (local); null = the bounding box of the mesh. */
+      readonly box: { readonly min: Vec3; readonly max: Vec3 } | null;
+    })
+  | (ModifierBase & {
+      readonly type: 'displace';
+      readonly pattern: (typeof displacePatterns)[number];
+      readonly strength: number;
+      /** The value (0..1) that does not move anything. */
+      readonly midlevel: number;
+      readonly along: (typeof displaceDirections)[number];
+      /** Size of the noise features per axis, local units. A negative size mirrors the noise. */
+      readonly noiseSize: Vec3;
+      readonly octaves: number;
+      readonly seed: number;
+      readonly textureId: string | null;
+      readonly selection: string | null;
+    })
+  | (ModifierBase & {
+      readonly type: 'curve';
+      /** Local points the copies are lined up along. */
+      readonly points: readonly Vec3[];
+      readonly closed: boolean;
+      /** A rounded path through the points instead of straight lines. */
+      readonly rounded: boolean;
+      readonly count: number;
+      /** Distance between copies along the path; null = `count` copies spread evenly. */
+      readonly spacing: number | null;
+      /** Turn the copies along the path. */
+      readonly align: boolean;
+      /** The local axis that points along the path with `align`. */
+      readonly forward: (typeof forwardAxes)[number];
+    })
+  | (ModifierBase & { readonly type: 'weld'; readonly mergeDistance: number })
+  | (ModifierBase & {
+      readonly type: 'weighted_normals';
+      /** Faces meeting at a sharper angle (degrees) keep their own normals. */
+      readonly angle: number;
     });
+
+export type ModifierOf<T extends ModifierType> = Extract<Modifier, { type: T }>;
 
 export interface SceneObject {
   readonly id: string;
@@ -911,6 +1040,10 @@ export interface ImportedScene {
     material: number | null;
     /** Index into `groups`, or null at top level. */
     group: number | null;
+    /** Only inside the readers (io/mergeParts.ts): pieces of one mesh of the file, split by material, have the same number. */
+    part?: number;
+    /** With `part`: `group` only stands for the node that holds the pieces. */
+    partGroup?: true;
     /** Default: visible. */
     visible?: boolean;
     /** Default: none. A boolean modifier's `targetId` names the `key` of another object in `objects`. */
@@ -970,9 +1103,13 @@ export const importHierarchies = ['auto', 'objects', 'groups'] as const;
 export type ImportHierarchy = (typeof importHierarchies)[number];
 
 /** Implemented by src/io, registered at startup. */
+/** What a mesh with several materials becomes: an object per material (`split`), or one object with materials per face (`faces`). */
+export const importMaterials = ['split', 'faces'] as const;
+export type ImportMaterials = (typeof importMaterials)[number];
+
 export interface ImportService {
   /** Parses a file. Throws an Error with a clear English message if it cannot be read. */
-  import(file: { format: Exclude<ImportFormat, 'lowpo'>; name: string; base64?: string; text?: string; hierarchy?: ImportHierarchy }): Promise<ImportedScene>;
+  import(file: { format: Exclude<ImportFormat, 'lowpo'>; name: string; base64?: string; text?: string; hierarchy?: ImportHierarchy; materials?: ImportMaterials }): Promise<ImportedScene>;
 }
 
 /** One point of a brush stroke: texture coordinates (v up, 0..1) and optional pen pressure (0..1, default 1). */

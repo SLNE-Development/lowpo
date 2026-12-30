@@ -4,6 +4,7 @@ import { mapClips } from '../clips';
 import { shadingFields, withoutShadingFields } from '../mesh/normals';
 import { boundingBox, meshStats } from '../mesh/polymesh';
 import { evaluateObject, initModifiers } from '../modifiers/evaluate';
+import { needsEngine } from '../modifiers/kinds';
 import { createPrimitive, primitiveShape, primitiveTypes } from '../mesh/primitives';
 import { changeTopDown } from '../followParents';
 import { groupWithDescendants } from '../groups';
@@ -154,7 +155,7 @@ export const sceneCommands = [
       if (p.includeBounds) {
         // Booleans can only be evaluated once the WASM is there; without it the bounds are those before the boolean.
         const before = docState(ctx);
-        if (page.some((id) => before.objects[id].modifiers.some((m) => m.type === 'boolean' && m.enabled))) await initModifiers().catch(() => {});
+        if (page.some((id) => needsEngine(before.objects[id].modifiers))) await initModifiers().catch(() => {});
       }
       const state = docState(ctx);
       const objects = page
@@ -173,7 +174,7 @@ export const sceneCommands = [
     async run(ctx, p) {
       // Booleans can only be evaluated once the WASM is there; a load failure shows up in `errors`.
       const { id, modifiers } = requireObject(docState(ctx), p.id);
-      if (modifiers.some((m) => m.type === 'boolean' && m.enabled)) await initModifiers().catch(() => {});
+      if (needsEngine(modifiers)) await initModifiers().catch(() => {});
       const state = docState(ctx);
       const obj = requireObject(state, id);
       const evaluated = evaluateObject(state, id);

@@ -4,7 +4,7 @@ import { isMinecraft } from '../formats';
 import { parseProject } from '../project';
 import { resolveGroupId } from '../refs';
 import { activeDoc } from '../state';
-import { exportFormats, importFormats, importHierarchies } from '../types';
+import { exportFormats, importFormats, importHierarchies, importMaterials } from '../types';
 import type { ImportedScene } from '../types';
 import { collisionStyles } from '../unityPreset';
 import { addImported, addMaterials, projectToScene } from './importScene';
@@ -118,6 +118,10 @@ Returns objects, groups, materials and textures as { id, name } (materials and t
         .enum(importHierarchies)
         .default('auto')
         .describe('glb and gltf: what the nodes become. objects = objects with parents (scene.set_parent), nodes without a mesh as empties; groups = parent nodes as groups; auto = objects if Lowpo wrote the file with parents or empties, or if it has skins or animations, else groups. With objects and auto, skins become armatures with bones and weights; with groups they are left out. Cameras and lights are left out. Minecraft documents always use groups.'),
+      materials: z
+        .enum(importMaterials)
+        .default('split')
+        .describe('obj, glb, gltf and fbx: what a mesh with several materials becomes. split = one object per material; faces = ONE object whose faces have different materials, welded where they meet (an OBJ object with several usemtl, a glTF mesh with several primitives).'),
       reuseMaterials: z.boolean().default(true).describe('Use identical existing materials and textures instead of adding copies.'),
     }),
     async run(ctx, p) {
@@ -139,7 +143,7 @@ Returns objects, groups, materials and textures as { id, name } (materials and t
         // Minecraft documents have neither parents nor empties; there the structure can only survive as groups.
         const hierarchy = isMinecraft(docState(ctx)) ? 'groups' : p.hierarchy;
         if (!ctx.services.importer) throw new Error('The importer is not ready yet');
-        scene = await ctx.services.importer.import({ format: p.format, name: p.name, base64: p.base64, text: p.text, hierarchy });
+        scene = await ctx.services.importer.import({ format: p.format, name: p.name, base64: p.base64, text: p.text, hierarchy, ...(p.materials === 'faces' ? { materials: p.materials } : {}) });
       }
       // Built against the state as it is now, after the (asynchronous) parsing.
       const current = docState(ctx);

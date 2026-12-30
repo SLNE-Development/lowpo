@@ -173,6 +173,24 @@ describe('scenes in FBX files', () => {
     expect(uvs(after)).toEqual(uvs(before));
   });
 
+  it('come back as one object with materials per face where that is asked for', async () => {
+    await run('scene.add_primitive', { type: 'cube', name: 'Box' });
+    await run('material.create', { name: 'A', baseColor: '#ff0000' });
+    await run('material.create', { name: 'B', baseColor: '#0000ff' });
+    await run('material.assign', { materialId: 'A', ids: ['Box'] });
+    const [, b] = Object.values(state().materials);
+    const box = byName('Box');
+    patch(box.id, { mesh: { ...box.mesh, faceMaterials: box.mesh.faces.map((_, f) => (f === 0 ? b.id : null)) } });
+    const { base64 } = await write();
+    app = createAppState();
+    await run('import.file', { format: 'fbx', name: 'box.fbx', base64, materials: 'faces' });
+    const { mesh, materialId } = byName('Box');
+    expect(state().order).toHaveLength(1);
+    expect(mesh.positions).toHaveLength(24);
+    const names = mesh.faces.map((_, f) => state().materials[(mesh.faceMaterials?.[f] ?? materialId)!].name);
+    expect(names.sort().join('')).toBe('AAAAAAAAAABB');
+  });
+
   it('hold textures inside or name the files next to them', async () => {
     await run('scene.add_primitive', { type: 'cube', name: 'Kiste' });
     await run('material.create', { name: 'Holz' });

@@ -1,6 +1,7 @@
 import Module, { type Manifold, type ManifoldToplevel, type Mesh } from 'manifold-3d';
 import wasmUrl from 'manifold-3d/manifold.wasm?url';
 import { carry, concatMeshes, locate, type Blend, type VertexSource } from '../mesh/attributes';
+import { describeOpenEdges } from '../mesh/openEdges';
 import { faceNormal } from '../mesh/polymesh';
 import { markNames, type EdgeMarks } from '../mesh/topology';
 import type { BooleanOperation, Edge, PolyMesh, Transform } from '../types';
@@ -145,7 +146,14 @@ function toManifold(m: ManifoldToplevel, mesh: PolyMesh, matrix: Mat | null, wha
   } else {
     vertProperties.set(mesh.positions);
   }
-  const solid = buildSolid(m, vertProperties, triVerts, what, origin);
+  let solid: Manifold;
+  try {
+    solid = buildSolid(m, vertProperties, triVerts, what, origin);
+  } catch (error) {
+    const places = describeOpenEdges(mesh);
+    if (!places) throw error;
+    throw new Error(`${error instanceof Error ? error.message : String(error)}: ${places}. openMeshes "close" works with open meshes`);
+  }
   // A closed mesh with its faces turned inwards (flipped normals, imports) has a negative volume, and the
   // operations would treat it as a hole: flip it back.
   if (solid.volume() >= 0) return solid;
@@ -240,7 +248,7 @@ function toManifoldCopies(m: ManifoldToplevel, mesh: PolyMesh, matrices: readonl
 export function boolean(mesh: PolyMesh, target: PolyMesh, targetMatrices: readonly Mat[], operation: BooleanOperation): PolyMesh {
   if (!lib) throw new Error('The boolean engine is still loading');
   // Only with data to carry: telling manifold the faces also keeps it from simplifying across them.
-  const tracked = [mesh.uvs, mesh.seams, mesh.sharp, target.seams, target.sharp].some((data) => data !== undefined);
+  const tracked = [mesh.uvs, mesh.seams, mesh.sharp, mesh.faceMaterials, mesh.selections, target.seams, target.sharp, target.faceMaterials, target.selections].some((data) => data !== undefined);
   const id = tracked ? lib.Manifold.reserveIDs(2) : undefined;
   const a = toManifold(lib, mesh, null, 'The mesh', id);
   let b: Manifold | null = null;
@@ -249,13 +257,13 @@ export function boolean(mesh: PolyMesh, target: PolyMesh, targetMatrices: readon
     b = toManifoldCopies(lib, target, targetMatrices, 'The target mesh', id === undefined ? undefined : id + 1);
     result = operation === 'union' ? a.add(b) : operation === 'difference' ? a.subtract(b) : a.intersect(b);
     const out = result.getMesh();
-    const positions: number[] = [];
-    for (let i = 0; i < out.vertProperties.length; i += out.numProp) {
-      positions.push(out.vertProperties[i], out.vertProperties[i + 1], out.vertProperties[i + 2]);
-    }
-    const faces: number[][] = [];
-    for (let i = 0; i < out.triVerts.length; i += 3) faces.push([out.triVerts[i], out.triVerts[i + 1], out.triVerts[i + 2]]);
-    return id === undefined ? { positions, faces } : carryBoolean({ positions, faces }, out, id, mesh, target, targetMatrices);
+    if (id === undefined) return bareMesh(out);
+    // Without UVs on the object there is nothing to put the target's next to.
+    const { uvs: _uvs, ...bare } = target;
+    return carryBoolean(out, id, [
+      { mesh, matrices: null },
+      { mesh: mesh.uvs ? target : bare, matrices: targetMatrices },
+    ]);
   } finally {
     a.delete();
     b?.delete();
@@ -264,23 +272,67 @@ export function boolean(mesh: PolyMesh, target: PolyMesh, targetMatrices: readon
 }
 
 /**
- * The data of `mesh` and of the target on a boolean result. manifold names the input face of every result
- * triangle, so each vertex and edge is looked up in exactly that face. `meshId` is the id of `mesh`, the
- * target's is the next one.
+ * The outer hull of closed meshes that stick into each other: their union, with the data of all of them. The matrices
+ * take each into the common space. `names` stand for the meshes in errors.
  */
-function carryBoolean(result: PolyMesh, out: Mesh, meshId: number, mesh: PolyMesh, target: PolyMesh, matrices: readonly Mat[]): PolyMesh {
-  // What the faces come from: the mesh, then the target once per placement, all in the space of the mesh.
-  const copies = matrices.map((matrix): PolyMesh => {
-    const positions = target.positions.map((_, i) => transformed(target.positions, matrix, i - (i % 3), i % 3));
-    // Without UVs on the object there is nothing to put the target's next to.
-    const { uvs, ...rest } = target;
-    return mesh.uvs && uvs ? { ...rest, uvs, positions } : { ...rest, positions };
+export function unite(parts: readonly { readonly mesh: PolyMesh; readonly matrix: Mat; readonly name: string }[]): PolyMesh {
+  if (!lib) throw new Error('The boolean engine is still loading');
+  const id = lib.Manifold.reserveIDs(parts.length);
+  const solids: Manifold[] = [];
+  let result: Manifold | null = null;
+  try {
+    for (const [i, { mesh, matrix, name }] of parts.entries()) solids.push(toManifold(lib, mesh, matrix, name, id + i));
+    result = lib.Manifold.union(solids);
+    return carryBoolean(
+      result.getMesh(),
+      id,
+      parts.map(({ mesh, matrix }) => ({ mesh, matrices: [matrix] })),
+    );
+  } finally {
+    for (const solid of solids) solid.delete();
+    result?.delete();
+  }
+}
+
+function bareMesh(out: Mesh): PolyMesh {
+  const positions: number[] = [];
+  for (let i = 0; i < out.vertProperties.length; i += out.numProp) {
+    positions.push(out.vertProperties[i], out.vertProperties[i + 1], out.vertProperties[i + 2]);
+  }
+  const faces: number[][] = [];
+  for (let i = 0; i < out.triVerts.length; i += 3) faces.push([out.triVerts[i], out.triVerts[i + 1], out.triVerts[i + 2]]);
+  return { positions, faces };
+}
+
+/** One input of a boolean: a mesh, standing once per matrix (null: as it is). */
+interface Input {
+  readonly mesh: PolyMesh;
+  readonly matrices: readonly Mat[] | null;
+}
+
+/**
+ * A boolean result with the data of its inputs. manifold names the input face of every result triangle, so each
+ * vertex and edge is looked up in exactly that face. `firstId` is the id of the first input, the others follow.
+ */
+function carryBoolean(out: Mesh, firstId: number, inputs: readonly Input[]): PolyMesh {
+  const result = bareMesh(out);
+  // What the faces come from: every input once per placement, all in the space of the result.
+  const offsets: number[] = [];
+  let count = 0;
+  const copies = inputs.flatMap(({ mesh, matrices }) => {
+    offsets.push(count);
+    count += mesh.faces.length * (matrices?.length ?? 1);
+    if (!matrices) return [mesh];
+    return matrices.map((matrix): PolyMesh => {
+      const positions = mesh.positions.map((_, i) => transformed(mesh.positions, matrix, i - (i % 3), i % 3));
+      return { ...mesh, positions };
+    });
   });
-  const before = concatMeshes([mesh, ...copies]);
+  const before = concatMeshes(copies);
 
   /** The placement whose matrix (column-major 3x4 in manifold) is closest to that of a run. */
-  const placement = (run: number): number => {
-    if (matrices.length === 1) return 0;
+  const placement = (run: number, matrices: readonly Mat[] | null): number => {
+    if (!matrices || matrices.length === 1) return 0;
     let best = 0;
     let distance = Infinity;
     matrices.forEach((m, k) => {
@@ -293,7 +345,8 @@ function carryBoolean(result: PolyMesh, out: Mesh, meshId: number, mesh: PolyMes
 
   const faces = new Array<number>(result.faces.length);
   for (let run = 0; run < out.runOriginalID.length; run++) {
-    const offset = out.runOriginalID[run] === meshId ? 0 : mesh.faces.length + placement(run) * target.faces.length;
+    const input = out.runOriginalID[run] - firstId;
+    const offset = offsets[input] + placement(run, inputs[input].matrices) * inputs[input].mesh.faces.length;
     for (let t = out.runIndex[run] / 3; t < out.runIndex[run + 1] / 3; t++) faces[t] = offset + out.faceID[t];
   }
 

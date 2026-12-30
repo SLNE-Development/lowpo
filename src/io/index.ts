@@ -10,6 +10,7 @@ import { readGltf } from './gltfRead';
 import { hasLinkedEmpties } from './gltfNodes';
 import { writeGlb, writeGltf } from './gltfWrite';
 import { browserImageOps, type ImageOps } from './imageOps';
+import { mergeParts } from './mergeParts';
 import { fileStem } from './names';
 import { objAnchors, parseObj, writeObj } from './obj';
 import { collectItems } from './scene';
@@ -71,12 +72,12 @@ export function createExporter(ops: ImageOps = browserImageOps): ExportService {
 
 export function createImporter(ops: ImageOps = browserImageOps): ImportService {
   return {
-    async import({ format, name, base64, text, hierarchy }) {
+    async import({ format, name, base64, text, hierarchy, materials = 'split' }) {
       const stem = fileStem(name) || 'Import';
       // Loaders throw all kinds of things on malformed files; callers get one clear sentence.
       const guarded = async (read: () => ImportedScene | Promise<ImportedScene>): Promise<ImportedScene> => {
         try {
-          return await read();
+          return mergeParts(await read(), materials === 'faces');
         } catch (error) {
           if (error instanceof FileError) throw error;
           const message = error instanceof Error ? error.message : String(error);

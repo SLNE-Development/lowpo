@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import { assertOwnMesh } from '../assets/refs';
 import { newUvFaces } from '../mesh/attributes';
-import { applyModifier, evaluateObject, initModifiers } from '../modifiers/evaluate';
+import { bakedModifier, evaluateObject, initModifiers } from '../modifiers/evaluate';
+import { hasTarget } from '../modifiers/kinds';
 import { modifierCommandParams, modifierParams } from '../modifiers/schema';
 import { resolveObjectId } from '../refs';
 import { newId, own } from '../state';
@@ -38,26 +39,35 @@ function mergeParams(state: DocState, object: SceneObject, type: ModifierType, c
     }
     merged[name] = name === 'axes' ? { ...(merged.axes as object), ...given.axes } : given[name];
   }
-  if (type === 'boolean' && given.targetId != null) {
+  if (given.targetId != null) {
     // The target may be given by name; the modifier stores its id.
     const targetId = resolveObjectId(state, given.targetId);
-    if (targetId === object.id) throw new Error('An object cannot be its own boolean target');
+    if (targetId === object.id) throw new Error(`An object cannot be its own ${type} target`);
     merged.targetId = targetId;
   }
+  if (given.textureId != null) merged.textureId = resolveTextureId(state, given.textureId);
   return merged;
 }
 
-function setModifiers(ctx: CommandContext, objectId: string, modifiers: readonly Modifier[], mesh?: SceneObject['mesh']): void {
+/** A texture of the document by id or exact name. */
+function resolveTextureId(state: DocState, ref: string): string {
+  if (own(state.textures, ref)) return ref;
+  const named = Object.values(state.textures).filter((t) => t.name === ref);
+  if (named.length !== 1) throw new Error(named.length === 0 ? `Texture "${ref}" does not exist (see texture.list)` : `${named.length} textures are named "${ref}": give the id`);
+  return named[0].id;
+}
+
+function setModifiers(ctx: CommandContext, objectId: string, modifiers: readonly Modifier[], change: Partial<SceneObject> = {}): void {
   updateDocState(ctx, (s) => ({
     ...s,
-    objects: { ...s.objects, [objectId]: { ...s.objects[objectId], modifiers, ...(mesh ? { mesh } : {}) } },
+    objects: { ...s.objects, [objectId]: { ...s.objects[objectId], modifiers, ...change } },
   }));
 }
 
 /** Evaluates the object and reports the modifier's error, if it has one, so that callers see it right away. */
 async function modifierError(ctx: CommandContext, objectId: string, modifier: Modifier): Promise<{ error?: string }> {
   if (!modifier.enabled) return {};
-  if (modifier.type === 'boolean') {
+  if (hasTarget(modifier)) {
     try {
       await initModifiers();
     } catch {
@@ -75,7 +85,7 @@ export const modifierCommands = [
     id: 'modifier.add',
     title: 'Modifikator hinzufügen',
     description:
-      'Add a non-destructive modifier to the end of an object\'s modifier stack. Modifiers are evaluated top to bottom on the base mesh in local space; the base mesh stays editable. Types: mirror (across local planes through the origin, welds the seam), subdivision (Catmull-Clark smoothing), array (count copies, each moved by offset and/or turned by rotation about pivot relative to the previous one: a row, a radial array with rotation [0, 360 / count, 0] and offset [0, 0, 0], or a spiral with both; offsetSpace "world" gives the offset in world meters along the world axes instead of local units, as the object stands at that moment - afterwards the copies move rigidly with the object, i.e. rotating or scaling it with any command turns / scales the row too and rewrites the stored offset. By default the array offset is in the LOCAL units of the object, i.e. before its scale and rotation: world offset = offset x object scale, turned with the object - an offset of 2 on an object with scale 0.5 moves each copy 1 m), boolean (union / difference / intersect with another object; both meshes must be closed manifolds). Pass only the parameters of the chosen type. Returns the modifier id, the objectId it was added to, and "error" if the modifier currently cannot be evaluated (it is then skipped).',
+      'Add a non-destructive modifier to the end of an object\'s modifier stack. Modifiers are evaluated top to bottom on the base mesh in local space; the base mesh stays editable. Types: mirror (across local planes through the origin, welds the seam), subdivision (Catmull-Clark smoothing), array (count copies, each moved by offset and/or turned by rotation about pivot relative to the previous one: a row, a radial array with rotation [0, 360 / count, 0] and offset [0, 0, 0], or a spiral with both; offsetSpace "world" gives the offset in world meters along the world axes instead of local units, as the object stands at that moment - afterwards the copies move rigidly with the object, i.e. rotating or scaling it with any command turns / scales the row too and rewrites the stored offset. By default the array offset is in the LOCAL units of the object, i.e. before its scale and rotation: world offset = offset x object scale, turned with the object - an offset of 2 on an object with scale 0.5 moves each copy 1 m), boolean (union / difference / intersect with another object; both meshes must be closed manifolds, or openMeshes "close"), bevel (every edge sharper than angle), solidify (gives a surface a wall thickness), deform (bend, twist or taper along a local axis), shrinkwrap (lays the mesh onto the surface of targetId at a distance: signs on round walls, clothing, roads on terrain), lattice (moves the shape with the control points of a box around it), displace (bumps from noise or from the brightness of a PNG texture: rocks, terrain), curve (copies lined up along a path of points: fence posts), weld (joins vertices closer than mergeDistance, e.g. after an array), weighted_normals (large faces decide the shading; shows on smooth objects only and belongs last in the stack). Lengths are in local units of the object unless a parameter says world. Modifiers that only move vertices need enough of them: put a subdivision before a deform or displace. Pass only the parameters of the chosen type. Returns the modifier id, the objectId it was added to, and "error" if the modifier currently cannot be evaluated (it is then skipped).',
     params: z.object({ objectId: objectIdParam, type: z.enum(modifierTypes), ...modifierCommandParams }),
     async run(ctx, p) {
       const { objectId, type, ...given } = p;
@@ -161,18 +171,19 @@ export const modifierCommands = [
     params: z.object({ objectId: objectIdParam, modifierId: z.string() }),
     async run(ctx, p) {
       const { id, modifiers } = requireObject(docState(ctx), p.objectId);
-      if (modifiers.some((m) => m.id === p.modifierId && m.type === 'boolean')) await initModifiers();
+      if (modifiers.some((m) => m.id === p.modifierId && hasTarget(m))) await initModifiers();
       const state = docState(ctx);
       const object = requireObject(state, id);
       const modifier = requireModifier(object, p.modifierId);
       if (state.edit?.objectId === id) throw new Error('Cannot apply a modifier while the object is in edit mode; exit edit mode first');
       assertOwnMesh(state, object);
-      const mesh = applyModifier(state, object, object.mesh, modifier);
+      const baked = bakedModifier(state, object, modifier);
+      const { mesh } = baked;
       setModifiers(
         ctx,
         id,
         object.modifiers.filter((m) => m !== modifier),
-        mesh,
+        baked,
       );
       // Only a boolean brings surfaces of its own; the other modifiers copy or split the faces they have.
       return { objectId: id, vertices: mesh.positions.length / 3, faces: mesh.faces.length, ...(modifier.type === 'boolean' ? newUvFaces(mesh) : {}) };

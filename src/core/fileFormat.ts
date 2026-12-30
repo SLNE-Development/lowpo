@@ -8,7 +8,7 @@
 // Floats are stored as float32 and read back rounded to 7 significant digits (0.1 stays 0.1; ~0.1 mm at 1 km).
 // Values beyond the float32 range are clamped when written (NaN becomes 0), so a saved file never holds infinity.
 import { repairWeights } from './rig/weights';
-import type { Edge, InstanceItem, MeshWeights, PolyMesh } from './types';
+import type { Edge, FaceSelections, InstanceItem, MeshWeights, PolyMesh } from './types';
 
 const CHUNK = 0x8000;
 
@@ -102,7 +102,41 @@ export function encodeMesh(mesh: PolyMesh): Record<string, unknown> {
   if (mesh.sharp) out.sh = packIndices(mesh.sharp.flat(), wide);
   if (mesh.weights) out.w = encodeWeights(mesh.weights);
   if (mesh.faceMaterials) out.fm = encodeFaceMaterials(mesh.faceMaterials);
+  if (mesh.selections) out.sel = encodeSelections(mesh.selections);
   return out;
+}
+
+/** Named selections: per name [faces left out, faces selected, faces left out, ...] in runs. */
+function encodeSelections(selections: FaceSelections): Record<string, number[]> {
+  return Object.fromEntries(
+    Object.entries(selections).map(([name, list]) => {
+      const runs: number[] = [];
+      let end = 0;
+      for (const f of list) {
+        if (runs.length > 0 && f === end) runs[runs.length - 1]++;
+        else runs.push(f - end, 1);
+        end = f + 1;
+      }
+      return [name, runs];
+    }),
+  );
+}
+
+function decodeSelections(value: unknown, faceCount: number): Record<string, number[]> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('mesh selections are malformed');
+  return Object.fromEntries(
+    Object.entries(value).map(([name, runs]) => {
+      if (!Array.isArray(runs) || runs.some((n) => !Number.isInteger(n) || n < 0)) throw new Error('mesh selections are malformed');
+      const list: number[] = [];
+      let at = 0;
+      for (let i = 0; i + 1 < runs.length; i += 2) {
+        at += runs[i];
+        const end = Math.min(faceCount, at + runs[i + 1]);
+        for (; at < end; at++) list.push(at);
+      }
+      return [name, list];
+    }),
+  );
 }
 
 // Skin weights: { "b": [bone ids], "n": <uint8 influences per vertex>, "i": <uint16 bone indices>, "w": <float32 weights> }.
@@ -220,6 +254,7 @@ export function decodeMesh(value: Record<string, unknown>): PolyMesh {
     ...(value.se !== undefined ? { seams: readPairs(value.se, wide, 'mesh seams') } : {}),
     ...(value.sh !== undefined ? { sharp: readPairs(value.sh, wide, 'mesh sharp edges') } : {}),
     ...(value.fm !== undefined ? { faceMaterials: decodeFaceMaterials(value.fm, faces.length) } : {}),
+    ...(value.sel !== undefined ? { selections: decodeSelections(value.sel, faces.length) } : {}),
   };
   if (value.uv === undefined) return { positions, faces, ...marks };
   const flat = readFloats(value.uv, 'mesh uvs');

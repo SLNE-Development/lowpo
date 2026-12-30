@@ -9,6 +9,7 @@ import { meshMaterials, splitByMaterial } from '../mesh/faceMaterials';
 import { shadingFields,shadingKey, shadingOf, withoutShadingFields } from '../mesh/normals';
 import { transformMatrix } from '../modifiers/boolean';
 import { evaluateObject } from '../modifiers/evaluate';
+import { targetOf } from '../modifiers/kinds';
 import { own } from '../state';
 import { determinant, eulerMatrix, matrixEuler, multiply3 } from '../transformMath';
 import type { AssetDef, AssetPart, DocState, Material, PolyMesh, SceneObject, Texture, Transform } from '../types';
@@ -135,11 +136,13 @@ export function documentSources(state: DocState, ids?: readonly string[]): Asset
     const obj = flat.objects[id];
     const origin = (obj as { sourceId?: string }).sourceId ?? id;
     if (!obj.visible || (wanted && !wanted.has(origin))) continue;
-    const { mesh } = evaluateObject(flat, id);
+    const { normals, ...mesh } = evaluateObject(flat, id).mesh;
     if (mesh.faces.length === 0) continue;
+    // A stored mesh holds no fixed normals (weighted normals modifier): the shading flag shows nearly the same.
+    const shading = normals && obj.smooth ? { ...shadingFields(obj), weightedNormals: true as const } : shadingFields(obj);
     // An object with materials on single faces becomes one source per material: parts have one each.
     for (const part of splitByMaterial(mesh, obj.materialId)) {
-      sources.push({ name: obj.name, mesh: part.mesh, transform: obj.transform, materialId: part.materialId, smooth: obj.smooth, ...shadingFields(obj), sourceId: origin });
+      sources.push({ name: obj.name, mesh: part.mesh, transform: obj.transform, materialId: part.materialId, smooth: obj.smooth, ...shading, sourceId: origin });
     }
   }
   return sources;
@@ -375,7 +378,7 @@ export function flattenAssets(state: DocState): DocState {
       });
     }
   }
-  const targets = new Set(Object.values(state.objects).flatMap((o) => o.modifiers.map((m) => (m.type === 'boolean' && m.enabled ? m.targetId : null))));
+  const targets = new Set(Object.values(state.objects).flatMap((o) => o.modifiers.map((m) => (m.enabled ? targetOf(m) : null))));
   for (const id of state.order) {
     if (targets.has(id) && !own(objects, id)) objects[id] = state.objects[id];
   }

@@ -4,6 +4,7 @@
 import type { SkipCode } from '../core/textureLibrary';
 import { agentToolsDe } from './agentTools';
 import { clipsDe } from './clips.de';
+import { modifierFieldsDe, modifierNamesDe } from './modifierFields';
 import { parentingDe } from './parenting.de';
 import { rigDe } from './rig.de';
 import { shortcutsDe } from './shortcuts.de';
@@ -527,6 +528,7 @@ export const de = {
       subdivision: 'Unterteilung',
       array: 'Reihe',
       boolean: 'Boolesch',
+      ...modifierNamesDe,
     },
     /** Names in the menu that adds a modifier, where there is room for the full name. */
     menuNames: {
@@ -534,7 +536,9 @@ export const de = {
       subdivision: 'Unterteilung',
       array: 'Reihe',
       boolean: 'Boolesch',
+      ...modifierNamesDe,
     },
+    fields: modifierFieldsDe,
     enabled: (modifier: string) => `${modifier} aktiv`,
     enable: 'Einschalten',
     disable: 'Ausschalten',

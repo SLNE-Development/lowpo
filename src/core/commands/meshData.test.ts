@@ -238,6 +238,20 @@ const rows: Row[] = [
     // The second cube is two steps of its own.
     steps: 4,
   },
+  // The two seams meet at a corner, which becomes a triangle: one of its edges joins them. A bevelled edge is not sharp any more.
+  { command: 'modifier.apply', carries: true, note: 'bevel', allNew: true, apply: modifier({ type: 'bevel', width: 0.2 }), seams: 3, sharp: 0, linear: true, steps: 2 },
+  { command: 'modifier.apply', carries: true, note: 'solidify', apply: modifier({ type: 'solidify', thickness: 0.2 }), seams: 4, sharp: 4, steps: 2 },
+  { command: 'modifier.apply', note: 'deform', sameCorners: true, apply: modifier({ type: 'deform', deformation: 'twist', angle: 30 }), seams: 2, sharp: 2, steps: 2 },
+  {
+    command: 'modifier.apply', note: 'shrinkwrap', sameCorners: true,
+    apply: async (id) => modifier({ type: 'shrinkwrap', targetId: await otherCube(), distance: 1 })(id),
+    seams: 2, sharp: 2, steps: 4,
+  },
+  { command: 'modifier.apply', note: 'lattice', sameCorners: true, apply: modifier({ type: 'lattice', handles: [{ at: [0, 1, 0], offset: [0, 1, 0] }] }), seams: 2, sharp: 2, steps: 2 },
+  { command: 'modifier.apply', note: 'displace', sameCorners: true, apply: modifier({ type: 'displace' }), seams: 2, sharp: 2, steps: 2 },
+  { command: 'modifier.apply', carries: true, note: 'curve', apply: modifier({ type: 'curve', points: [[0, 0, 0], [0, 0, 20]], count: 2, align: false }), seams: 4, sharp: 4, steps: 2 },
+  { command: 'modifier.apply', carries: true, note: 'weld', apply: modifier({ type: 'weld', mergeDistance: 0.01 }), seams: 2, sharp: 2, linear: true, steps: 2 },
+  { command: 'modifier.apply', note: 'weighted_normals', sameUvs: true, apply: modifier({ type: 'weighted_normals' }), seams: 2, sharp: 2, steps: 2 },
   {
     command: 'scene.boolean', carries: true, allNew: true,
     apply: async (id) => {
@@ -251,6 +265,57 @@ const rows: Row[] = [
     steps: 3,
   },
   {
+    command: 'mesh.assign_material', sameUvs: true,
+    apply: async (id) => {
+      await run('material.create', { name: 'Rot' });
+      return on('mesh.assign_material', () => ({ ids: [id], select: { faces: [0] }, materialId: 'Rot' }))(id);
+    },
+    seams: 2, sharp: 2, steps: 2,
+  },
+  { command: 'mesh.save_selection', sameUvs: true, apply: on('mesh.save_selection', (objectId) => ({ objectId, name: 'vorn', select: { faces: [0] } })), seams: 2, sharp: 2 },
+  {
+    command: 'mesh.delete_selection', sameUvs: true,
+    apply: async (id) => {
+      await run('mesh.save_selection', { objectId: id, name: 'vorn', select: { faces: [0] } });
+      return on('mesh.delete_selection', (objectId) => ({ objectId, names: ['vorn'] }))(id);
+    },
+    seams: 2, sharp: 2, steps: 2,
+  },
+  { command: 'mesh.edit', carries: true, apply: on('mesh.edit', (objectId) => ({ objectId, select: { faces: [4] }, operations: [{ op: 'inset', thickness: 0.2 }, { op: 'extrude', distance: 0.5 }] })), seams: 2, sharp: 2 },
+  {
+    command: 'mesh.clean_faces', carries: true, linear: true,
+    note: 'a face cut in two',
+    apply: async (id) => {
+      await edit('vertex', [4, 6], 'mesh.connect')(id);
+      await run('edit.exit');
+      return on('mesh.clean_faces', () => ({ ids: [id] }))(id);
+    },
+    seams: 2, sharp: 2, steps: 2,
+  },
+  {
+    command: 'scene.join', sameUvs: true,
+    apply: async (id) => {
+      const other = await otherCube();
+      return on('scene.join', () => ({ ids: [id, other] }))(id);
+    },
+    seams: 4, sharp: 4, steps: 3,
+  },
+  {
+    command: 'scene.separate', carries: true, linear: true,
+    // The seam between the top and the front goes with both.
+    apply: on('scene.separate', (objectId) => ({ objectId, by: 'selection', select: { faces: [4] } })),
+    seams: 2, sharp: 2,
+  },
+  {
+    command: 'scene.union_hull', carries: true, allNew: true, linear: true,
+    apply: async (id) => {
+      const other = await crossingCube();
+      return on('scene.union_hull', () => ({ ids: [id, other], cleanup: false }))(id);
+    },
+    // As scene.boolean.
+    seams: 4, sharp: 3, steps: 3,
+  },
+  {
     command: 'scene.apply_transform', sameCorners: true,
     note: 'mirroring',
     apply: async (id) => {
@@ -261,6 +326,7 @@ const rows: Row[] = [
     sharp: 2,
     steps: 2,
   },
+  { command: 'scene.set_origin', sameCorners: true, apply: on('scene.set_origin', (id) => ({ ids: [id], to: 'corner' })), seams: 2, sharp: 2 },
   { command: 'scene.mirror_objects', sameCorners: true, apply: on('scene.mirror_objects', (id) => ({ ids: [id], axis: 'x', duplicate: false })), seams: 2, sharp: 2 },
   { command: 'scene.duplicate_objects', apply: async (id) => (await run('scene.duplicate_objects', { ids: [id] }), state().order.at(-1)!), seams: 2, sharp: 2 },
   {
@@ -386,7 +452,9 @@ const others = ids(`
   document.lock document.mark_saved document.import_java document.import_bbmodel document.open_model_file
   document.convert_models
   edit.enter edit.exit edit.toggle edit.set_element_mode
-  export.file export.gltf
+  export.file export.gltf export.on_save
+  measure.distance measure.opening measure.thickness measure.surface measure.stairs model.diff
+  scene.align scene.distribute scene.snap scene.drop anchor.add anchor.list anchor.remove anchor.join
   font.list
   group.create group.ungroup group.delete group.rename group.move group.select group.set_visible group.list
   history.undo history.redo history.list history.goto history.begin_transaction history.commit_transaction
@@ -401,6 +469,7 @@ const others = ids(`
   material.replace material.list
   mesh.select mesh.select_all mesh.select_none mesh.select_invert mesh.select_linked mesh.select_more
   mesh.select_less mesh.select_loop mesh.select_ring mesh.select_by mesh.get_elements
+  mesh.find_elements mesh.list_selections
   modifier.add modifier.update modifier.remove modifier.move
   paint.create_texture paint.add_layer paint.remove_layer paint.move_layer paint.update_layer paint.merge_down
   paint.flatten paint.stroke paint.fill paint.list_layers paint.pixel_stroke paint.pixel_fill paint.shape

@@ -1,9 +1,11 @@
 // Model files as document states, without opening them: what every command over many files starts from.
 import { addImported } from '../commands/importScene';
+import { bytesToBase64 } from '../fileFormat';
+import { collectSideFiles, type SideFile } from '../mtl';
 import { parseProject } from '../project';
 import { emptyDocState } from '../state';
 import type { DocState, ImportFormat, Services } from '../types';
-import type { BatchService } from './service';
+import type { BatchFileService, BatchService } from './service';
 
 /** Formats that commands over many files read. */
 export const MODEL_EXTENSIONS = ['lowpo', 'obj', 'glb', 'gltf'] as const;
@@ -17,11 +19,28 @@ export function requireBatch(services: Services): BatchService {
   return services.batch;
 }
 
-const toBase64 = (bytes: Uint8Array): string => {
-  let text = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(text);
-};
+/** Folder of a path, with the separator at its end. */
+const folderOf = (path: string): string => path.replace(/[^\\/]*$/, '');
+
+/** `folder` (ending in a separator) and a relative path as one path, without "." and "..". */
+export function joinPath(folder: string, relative: string): string {
+  const separator = folder.includes('\\') ? '\\' : '/';
+  const parts = folder.split(/[\\/]/).slice(0, -1);
+  for (const part of relative.split(/[\\/]/)) {
+    if (part === '..') {
+      if (parts.length > 1) parts.pop();
+    } else if (part !== '.' && part !== '') parts.push(part);
+  }
+  return parts.join(separator);
+}
+
+/** The material library and images next to the .obj at `path` (core/mtl.ts). */
+export function readSideFiles(files: BatchFileService, path: string, obj: string): Promise<SideFile[]> {
+  return collectSideFiles(obj, async (relative) => {
+    const file = joinPath(folderOf(path), relative);
+    return (await files.stat(file)) ? files.readBytes(file) : null;
+  });
+}
 
 /** Reads a model file into a document state. Rejects with a clear English message. */
 export async function loadModel(services: Services, path: string): Promise<{ name: string; state: DocState; warnings: string[] }> {
@@ -30,7 +49,11 @@ export async function loadModel(services: Services, path: string): Promise<{ nam
   const format = fileExtension(path);
   if (format === 'lowpo') return { name, state: parseProject(await files.readText(path)).state, warnings: [] };
   if (!services.importer) throw new Error('The importer is not ready yet');
-  const content = format === 'obj' ? { text: await files.readText(path) } : { base64: toBase64(await files.readBytes(path)) };
+  let content: { text: string; files: SideFile[] } | { base64: string };
+  if (format === 'obj') {
+    const text = await files.readText(path);
+    content = { text, files: await readSideFiles(files, path, text) };
+  } else content = { base64: bytesToBase64(await files.readBytes(path)) };
   const scene = await services.importer.import({ format: format as Exclude<ImportFormat, 'lowpo'>, name, ...content });
   const { state } = addImported(emptyDocState, scene, name, { reuseMaterials: true });
   return { name, state: { ...state, selection: [], activeId: null }, warnings: scene.warnings };

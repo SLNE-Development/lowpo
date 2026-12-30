@@ -956,7 +956,8 @@ export type ImportHierarchy = (typeof importHierarchies)[number];
 /** Implemented by src/io, registered at startup. */
 export interface ImportService {
   /** Parses a file. Throws an Error with a clear English message if it cannot be read. */
-  import(file: { format: Exclude<ImportFormat, 'lowpo'>; name: string; base64?: string; text?: string; hierarchy?: ImportHierarchy }): Promise<ImportedScene>;
+  /** `files`: what lies next to an .obj (core/mtl.ts); without its .mtl the materials come in by name only. */
+  import(file: { format: Exclude<ImportFormat, 'lowpo'>; name: string; base64?: string; text?: string; hierarchy?: ImportHierarchy; files?: readonly { name: string; base64: string }[] }): Promise<ImportedScene>;
 }
 
 /** One point of a brush stroke: texture coordinates (v up, 0..1) and optional pen pressure (0..1, default 1). */

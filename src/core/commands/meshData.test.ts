@@ -137,6 +137,13 @@ const on = (command: string, params: (id: string) => unknown) => async (id: stri
   return id;
 };
 
+/** Runs a shape key command on an object that has the key "A". */
+const withKey = (command: string, params: Record<string, unknown>) => async (id: string) => {
+  await run('shape_key.add', { id, name: 'A', offsets: [{ vertex: 0, offset: [1, 0, 0] }] });
+  await run(command, { id, ...params });
+  return id;
+};
+
 interface Row {
   /** The command, and what distinguishes the case. */
   command: string;
@@ -268,6 +275,16 @@ const rows: Row[] = [
   { command: 'modifier.apply', carries: true, note: 'mirror', apply: modifier({ type: 'mirror', x: true }), seams: 4, sharp: 4, steps: 2 },
   { command: 'modifier.apply', carries: true, note: 'array', apply: modifier({ type: 'array', count: 3, offset: [0, 5, 0] }), seams: 6, sharp: 6, steps: 2 },
   { command: 'modifier.apply', carries: true, note: 'subdivision', allNew: true, apply: modifier({ type: 'subdivision', levels: 1 }), seams: 4, sharp: 4, steps: 2 },
+  // Every edge of the cube is where two islands meet, so one corner moves along an edge onto another.
+  { command: 'sculpt.stroke', apply: on('sculpt.stroke', (id) => ({ id, brush: 'inflate', points: [[3, 1, 1]], radius: 1.5 })), seams: 2, sharp: 2, sameCorners: true, sameUvs: true },
+  { command: 'mesh.soft_transform', apply: on('mesh.soft_transform', (id) => ({ id, center: [3, 1, 1], radius: 2.5, translate: [0, 1, 0] })), seams: 2, sharp: 2, sameCorners: true, sameUvs: true },
+  { command: 'shape_key.add', apply: on('shape_key.add', (id) => ({ id, name: 'A', offsets: [{ vertex: 0, offset: [1, 0, 0] }] })), seams: 2, sharp: 2, sameCorners: true, sameUvs: true },
+  { command: 'shape_key.set_values', steps: 2, apply: withKey('shape_key.set_values', { values: { A: 1 } }), seams: 2, sharp: 2, sameCorners: true, sameUvs: true },
+  { command: 'shape_key.rename', steps: 2, apply: withKey('shape_key.rename', { name: 'A', newName: 'B' }), seams: 2, sharp: 2, sameCorners: true, sameUvs: true },
+  { command: 'shape_key.delete', steps: 2, apply: withKey('shape_key.delete', { apply: true }), seams: 2, sharp: 2, sameCorners: true, sameUvs: true },
+  // The marked edges do not exist any more (the result says so), and every face is a new one.
+  { command: 'mesh.remesh', carries: true, allNew: true, uvs: 'rewritten', apply: on('mesh.remesh', (id) => ({ ids: [id], size: 0.5 })), seams: 0, sharp: 0 },
+  { command: 'modifier.apply', carries: true, note: 'decimate', apply: modifier({ type: 'decimate', triangles: 10 }), seams: 2, sharp: 2, steps: 2 },
   {
     command: 'modifier.apply', carries: true,
     note: 'boolean', allNew: true,
@@ -541,6 +558,8 @@ const others = ids(`
   instances.evaluate instances.add_motion instances.clear_animation
   job.status job.cancel
   jobs.list jobs.clear_finished
+  lod.generate collider.generate
+  nature.rock nature.tree nature.plant shape_key.list shape_key.set_key shape_key.delete_keys
   material.import material.create material.update material.delete material.duplicate material.assign
   material.replace material.list
   mesh.select mesh.select_all mesh.select_none mesh.select_invert mesh.select_linked mesh.select_more

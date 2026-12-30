@@ -13,6 +13,7 @@ import { createRenderer } from '../render';
 import { createSnapshotService } from '../snapshots';
 import { createAutoWeightsService } from './autoWeights';
 import { jobService } from './jobs';
+import { createMeshWorkerService } from './meshWorker';
 import { services } from './store';
 import { createUvUnwrapService } from './uvUnwrap';
 
@@ -31,5 +32,6 @@ export function installServices(): void {
   services.jobs = jobService;
   services.autoWeights = createAutoWeightsService();
   services.uvUnwrap = createUvUnwrapService();
+  services.meshWorker = createMeshWorkerService();
   services.agent = createAgentToolsService();
 }

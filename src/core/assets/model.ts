@@ -8,6 +8,7 @@ import { carry, concatMeshes, copiedSources } from '../mesh/attributes';
 import { turnedColors } from '../mesh/cornerColors';
 import { meshMaterials, splitByMaterial } from '../mesh/faceMaterials';
 import { shadingFields,shadingKey, shadingOf, withoutShadingFields } from '../mesh/normals';
+import { linearPart, shapedMesh, turnedShapes } from '../mesh/shapeKeys';
 import { transformMatrix } from '../modifiers/boolean';
 import { evaluateObject } from '../modifiers/evaluate';
 import { targetOf } from '../modifiers/kinds';
@@ -43,6 +44,7 @@ export function bakeTransform(mesh: PolyMesh, transform: Transform): PolyMesh {
   for (let i = 0; i < p.length; i += 3) {
     for (let r = 0; r < 3; r++) positions[i + r] = m[r * 4] * p[i] + m[r * 4 + 1] * p[i + 1] + m[r * 4 + 2] * p[i + 2] + m[r * 4 + 3];
   }
+  mesh = { ...mesh, ...turnedShapes(mesh, linearPart(m)) };
   if (determinant(m) >= 0) return { ...mesh, positions };
   // A mirroring transform flips the winding: reverse every face (and its corner UVs).
   const faces = mesh.faces.map((f) => [...f].reverse());
@@ -93,7 +95,8 @@ export function buildAsset(
   const usedNames = new Set<string>();
   let faceStart = 0;
   for (const [materialId, list] of byMaterial) {
-    const mesh = concatMeshes(list.map((s) => bakeTransform(s.mesh, s.transform)));
+    // Shape keys go into the mesh as they stand: placed objects share it and have no values of their own.
+    const mesh = concatMeshes(list.map((s) => bakeTransform(shapedMesh(s.mesh), s.transform)));
     let name = (materialId !== null ? materialNames[materialId] : undefined) ?? list[0].name;
     for (let n = 2; usedNames.has(name); n++) name = `${name} ${n}`;
     usedNames.add(name);

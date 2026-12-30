@@ -72,6 +72,7 @@ const TOOL_LIMITS: &[(&[&str], Duration)] = &[
       "files_search",
       "files_similar",
       "files_stale_exports",
+      "mesh_remesh",
       "image_capture",
       "image_turntable",
       "image_flicker_test",
@@ -117,7 +118,7 @@ const TOOL_LIMITS: &[(&[&str], Duration)] = &[
     ],
     Duration::from_secs(600),
   ),
-  // Pictures, checks and repairs of many files.
+  // Pictures, checks, repairs and level models of many files.
   (
     &[
       "image_contact_sheet",
@@ -125,6 +126,8 @@ const TOOL_LIMITS: &[(&[&str], Duration)] = &[
       "model_check",
       "model_check_assembly",
       "model_fix",
+      "lod_generate",
+      "collider_generate",
     ],
     Duration::from_secs(1800),
   ),

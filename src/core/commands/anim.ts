@@ -9,6 +9,8 @@ import {
   animatedObjectIds,
   animatedState,
   animationChannels,
+  mapShapeKeys,
+  shapeKeyLists,
   animationSummary,
   cameraAt,
   carriedIds,
@@ -185,6 +187,7 @@ export const animCommands = [
       let beyond = animation.camera.filter((k) => k.frame >= animation.frameCount).length;
       for (const track of Object.values(animation.tracks)) {
         for (const channel of animationChannels) beyond += (track[channel] ?? []).filter((k) => k.frame >= animation.frameCount).length;
+        for (const keys of shapeKeyLists(track)) beyond += keys.filter((k) => k.frame >= animation.frameCount).length;
       }
       for (const tracks of Object.values(animation.bones ?? {})) {
         for (const track of Object.values(tracks)) for (const channel of animationChannels) beyond += (track[channel] ?? []).filter((k) => k.frame >= animation.frameCount).length;
@@ -406,7 +409,8 @@ export const animCommands = [
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           if (keys) draft[channel] = shift<Key<any>>(keys, `"${state.objects[id].name}" (${channel})`);
         }
-        if (moved > before) entries.push([id, draft]);
+        const shapes = mapShapeKeys(track, (keys, name) => shift(keys, `"${state.objects[id].name}" (shape key ${name})`));
+        if (moved > before) entries.push([id, { ...draft, ...shapes }]);
       }
       const camera = p.all || p.camera ? shift(animation.camera, 'the camera') : animation.camera;
       if (moved === 0) throw new Error(`No keys on frame ${p.fromFrame} or later in the given targets, so there is nothing to shift`);
@@ -853,6 +857,7 @@ export const animCommands = [
             ...(track.rotation ? { rotation: list(track.rotation, keyOut) } : {}),
             ...(track.scale ? { scale: list(track.scale, keyOut) } : {}),
             ...(track.visible ? { visible: list(track.visible, keyOut) } : {}),
+            ...(track.shapes ? { shapes: Object.fromEntries(Object.entries(track.shapes).map(([name, keys]) => [name, list(keys, keyOut)])) } : {}),
           },
           // What applies before the first key of each animated channel: true = the first value, false = the static value.
           holdBefore: Object.fromEntries(animationChannels.filter((c) => track[c]).map((c) => [c, holdsBefore(track, c)])),

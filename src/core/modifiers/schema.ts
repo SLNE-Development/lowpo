@@ -16,6 +16,9 @@ const fields = {
   offset: vec3,
   operation: z.enum(booleanOperations),
   targetId: z.string().nullable(),
+  ratio: z.number().min(0).max(1),
+  triangles: z.number().int().min(1).nullable(),
+  maxError: z.number().finite().min(0),
   openMeshes: z.enum(['error', 'close']),
   width: z.number().finite().min(0),
   segments: z.number().int().min(1).max(32),
@@ -58,6 +61,11 @@ export const modifierParams = {
     targetId: fields.targetId.default(null),
     // Absent = 'error': booleans of files from before it existed stay as they are.
     openMeshes: fields.openMeshes.optional(),
+  }),
+  decimate: z.object({
+    ratio: fields.ratio.default(0.5),
+    triangles: fields.triangles.default(null),
+    maxError: fields.maxError.default(0),
   }),
   bevel: z.object({ width: fields.width.default(0.02), segments: fields.segments.default(1), angle: angle180.default(30) }),
   solidify: z.object({ thickness: positive.default(0.05), side: fields.side.default('in'), rim: z.boolean().default(true) }),
@@ -145,6 +153,9 @@ export const modifierCommandParams = {
       'array: space of offset. "local" (default): along the object\'s own axes in its local units. "world": in meters along the world axes for the object as it stands when the offset is set, regardless of its rotation and scale, so copy i lands exactly i * offset away in the scene. From then on the copies belong to the object and move rigidly with it: every command that rotates or scales the object (scene.set_transform, scene.transform_objects, the gizmo, placing a model, animation) rewrites offset for the new rotation / scale, so a row of legs stays under its turned machine; read the current value with scene.get_object.',
     ),
   operation: fields.operation.optional().describe('boolean: union, difference (this minus target) or intersect (default difference).'),
+  ratio: fields.ratio.optional().describe('decimate: share of the triangles that stay, 0-1 (default 0.5). Not used while triangles is set.'),
+  triangles: fields.triangles.optional().describe('decimate: number of triangles to end with; null goes back to ratio (default null).'),
+  maxError: fields.maxError.optional().describe('decimate: largest distance the surface may move, in local units, even if the target count is then not reached; 0 = no limit (default 0).'),
   targetId: fields.targetId.optional().describe('boolean, shrinkwrap: id of the other object. Its mesh after its own modifiers is used.'),
   openMeshes: fields.openMeshes
     .optional()
@@ -203,6 +214,7 @@ export const modifierSchema = z.discriminatedUnion('type', [
   z.object({ ...base, type: z.literal('subdivision'), ...modifierParams.subdivision.shape }),
   z.object({ ...base, type: z.literal('array'), ...modifierParams.array.shape }),
   z.object({ ...base, type: z.literal('boolean'), ...modifierParams.boolean.shape }),
+  z.object({ ...base, type: z.literal('decimate'), ...modifierParams.decimate.shape }),
   z.object({ ...base, type: z.literal('bevel'), ...modifierParams.bevel.shape }),
   z.object({ ...base, type: z.literal('solidify'), ...modifierParams.solidify.shape }),
   z.object({ ...base, type: z.literal('deform'), ...modifierParams.deform.shape }),

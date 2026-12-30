@@ -1,6 +1,6 @@
 // The playhead of the timeline: pure maths for playback, key navigation and the timeline's own
 // commands (which keys a row has, where a dragged pose is written). DOM-free.
-import { animationChannels, cameraAt, type AnimationChannel } from './animation';
+import { animationChannels, cameraAt, shapeKeyLists, type AnimationChannel } from './animation';
 import { own } from './state';
 import type { Animation, ObjectTrack, Transform, Vec3 } from './types';
 
@@ -51,6 +51,7 @@ export function trackChannels(track: ObjectTrack | undefined): Frames[] {
     const keys = track[channel];
     if (keys && keys.length > 0) lists.push(keys);
   }
+  if (track.shapes) lists.push(...shapeKeyLists(track));
   return lists;
 }
 

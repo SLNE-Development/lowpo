@@ -119,6 +119,7 @@ export function specContent(r: ResolvedSpec, name: string): ObjectContent {
     sharp: r.mesh.sharp,
     // What `keepData` kept of an object whose geometry is the same.
     faceMaterials: r.mesh.faceMaterials,
+    shapes: r.mesh.shapes,
     colors: r.mesh.colors,
     position: r.spec.position,
     rotation: r.spec.rotation,

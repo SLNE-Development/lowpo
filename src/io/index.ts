@@ -32,7 +32,7 @@ export function createExporter(ops: ImageOps = browserImageOps): ExportService {
       // Hidden objects that a key shows (in any clip that is written) are written visible; the animation hides them (scale 0) until then.
       const shown = gltf && animations ? shownLaterInClips(source, sourceIds, pickClips(source, clips)) : [];
       const state = shown.length > 0 ? withShown(exported, source, shown) : exported;
-      const items = collectItems(state, ids);
+      const items = collectItems(state, ids, gltf ? { shapeWarnings: warnings } : {});
       if (!gltf && format !== 'json') {
         const warning = animationNotWritten(source, format);
         if (warning) warnings.push(warning);

@@ -18,7 +18,7 @@
 //
 // Times are frame / fps. glTF has no duration, loaders take the time of the last key: keys after `frameCount` are cut,
 // every channel ends with a key at `frameCount` that holds the value there (a key the user puts there closes a loop).
-import { bonePoseAt, boneTracksOf, evaluateTrack, holdsBefore, worldTransformAt } from '../core/animation';
+import { bonePoseAt, boneTracksOf, evaluateTrack, holdsBefore, shapeValuesAt, worldTransformAt } from '../core/animation';
 import { shownLaterIds } from '../core/animationShown';
 import { combine } from '../core/assets/model';
 import { ancestorsOf, hasZeroScale, inheritsScale, isUniformScale, localOf, localTransform, parentOf } from '../core/hierarchy';
@@ -639,6 +639,37 @@ export function writeAnimation(
     const input = add(new Float32Array(times), 'SCALAR', true);
     const output = add(new Float32Array(values), w.path === 'rotation' ? 'VEC4' : 'VEC3', false);
     channels.push({ sampler: samplers.push({ input, output, interpolation: w.interpolation }) - 1, target: { node: w.node, path: w.path } });
+  }
+  // --- Shape keys: the weights of the morph targets, on every node that shows the mesh of the object
+  for (const { node, parts } of plan.meshes) {
+    const names = parts[0].mesh.shapes?.map((s) => s.name) ?? [];
+    const track = own(tracks, parts[0].id);
+    const lists = names.flatMap((shape) => (track?.shapes && own(track.shapes, shape)) || []);
+    if (lists.length === 0) continue;
+    const keys = names.flatMap((shape) => [(track!.shapes && own(track!.shapes, shape)) ?? []]);
+    // Straight lines between the keys of all targets; everything else frame by frame, thinned out.
+    const straight = lists.every((k) => k.interpolation === 'linear');
+    const frames = new Set([0, end, ...(straight ? lists.map((k) => k.frame) : Array.from({ length: end }, (_, f) => f))]);
+    const pins = new Set<number>();
+    for (const list of keys) {
+      list.forEach((key, i) => {
+        const at = list[i + 1]?.frame;
+        if (key.interpolation !== 'step' || at === undefined || at < 1 || at > end) return;
+        for (const f of [at - JUMP, at]) {
+          frames.add(f);
+          pins.add(f);
+        }
+      });
+    }
+    const times = [...frames].filter((f) => f <= end).sort((a, b) => a - b);
+    const column = times.map((f) => {
+      const at = shapeValuesAt(track!, f);
+      return parts[0].mesh.shapes!.map((s) => (Object.hasOwn(at, s.name) ? at[s.name] : s.value));
+    });
+    const kept = simplify(times, column, false, new Set(times.flatMap((f, i) => (pins.has(f) ? [i] : []))));
+    const input = add(new Float32Array(kept.map((i) => times[i] / fps)), 'SCALAR', true);
+    const output = add(new Float32Array(kept.flatMap((i) => column[i])), 'SCALAR', false);
+    channels.push({ sampler: samplers.push({ input, output, interpolation: 'LINEAR' }) - 1, target: { node: plan.nodes.indexOf(node), path: 'weights' } });
   }
   if (channels.length === 0) {
     if (Object.keys(tracks).length > 0) warnings.push('The animation has keys, but nothing in it moves a visible object, so no animation was written.');

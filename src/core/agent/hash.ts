@@ -1,6 +1,6 @@
 // Content hashes of scene objects, for "replace only what changed" (scene.upsert_mesh, group.sync). DOM-free.
 import { markNames } from '../mesh/topology';
-import type { Curve, SceneObject } from '../types';
+import type { Curve, SceneObject, ShapeKey } from '../types';
 
 /**
  * Numbers are compared on a grid of 1e-6 (a micrometre for coordinates), so float noise from a generator
@@ -55,6 +55,7 @@ export interface ObjectContent {
   seams?: readonly (readonly [number, number])[];
   sharp?: readonly (readonly [number, number])[];
   faceMaterials?: readonly (string | null)[];
+  shapes?: readonly ShapeKey[];
   selections?: Readonly<Record<string, readonly number[]>>;
   /** Vertex colours; hashed only when present. */
   colors?: readonly (readonly number[])[];
@@ -119,6 +120,10 @@ export function contentHash(c: ObjectContent): string {
     h.sep(12);
     for (const id of c.faceMaterials) h.str(id ?? '');
   }
+  for (const key of c.shapes ?? []) {
+    h.sep(16).str(key.name).num(key.value);
+    for (let i = 0; i < key.offsets.length; i++) h.num(key.offsets[i]);
+  }
   for (const name of Object.keys(c.selections ?? {}).sort()) {
     h.sep(13).str(name);
     for (const f of c.selections![name]) h.int(f);
@@ -158,6 +163,7 @@ export function objectHash(obj: SceneObject): string {
       seams: obj.mesh.seams,
       sharp: obj.mesh.sharp,
       faceMaterials: obj.mesh.faceMaterials,
+      shapes: obj.mesh.shapes,
       selections: obj.mesh.selections,
       colors: obj.mesh.colors,
       position: obj.transform.position,

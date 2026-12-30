@@ -1,4 +1,4 @@
-import { BoxGeometry, Group, LineBasicMaterial, Mesh, MeshStandardMaterial, PerspectiveCamera, Vector3 } from 'three/webgpu';
+import { BackSide, BoxGeometry, DoubleSide, FrontSide, Group, LineBasicMaterial, Mesh, MeshStandardMaterial, PerspectiveCamera, Raycaster, Vector3 } from 'three/webgpu';
 import { Line2NodeMaterial } from 'three/webgpu';
 import { describe, expect, it } from 'vitest';
 import { createPrimitive } from '../core/mesh/primitives';
@@ -35,6 +35,50 @@ it('measures rendered objects without the markers of empties, but keeps them in 
   expect(docScene.renderedBox()!.max.toArray()).toEqual([1, 2, 1]);
   docScene.sync(createAppState(), state(empty));
   expect(docScene.renderedBox()).toBeNull();
+});
+
+describe('back faces', () => {
+  const entries = (docScene: DocScene) => [...(docScene as unknown as { entries: Map<string, Entry> }).entries.values()];
+
+  it('are shown, left out or painted red, and go back to normal', () => {
+    const docScene = scene();
+    const doc = state(object('cube', [0, 0, 0]));
+    docScene.sync(createAppState(), doc);
+    const [entry] = entries(docScene);
+    const material = entry.solid.material as MeshStandardMaterial;
+    expect(material.side).toBe(DoubleSide);
+    expect(entry.backs).toBeNull();
+
+    docScene.sync({ ...createAppState(), culling: 'back' }, doc);
+    expect(material.side).toBe(FrontSide);
+    expect(entry.backs).toBeNull();
+
+    docScene.sync({ ...createAppState(), culling: 'red' }, doc);
+    expect(material.side).toBe(FrontSide);
+    expect(entry.backs).toMatchObject({ visible: true, geometry: entry.solid.geometry, material: { side: BackSide } });
+    // A ray from inside the cube meets the back of a face, which can still be clicked while it is red.
+    const fromInside = new Raycaster(new Vector3(0.1, 0.2, 0), new Vector3(0, 0, 1));
+    expect(fromInside.intersectObject(entry.solid, false)).toHaveLength(1);
+    expect(material.side).toBe(FrontSide);
+
+    docScene.sync({ ...createAppState(), culling: 'back' }, doc);
+    expect(fromInside.intersectObject(entry.solid, false)).toHaveLength(0);
+
+    docScene.sync(createAppState(), doc);
+    expect(material.side).toBe(DoubleSide);
+    expect(entry.backs!.visible).toBe(false);
+  });
+
+  it('follow the mesh and leave wireframes alone', () => {
+    const docScene = scene();
+    const cube = object('cube', [0, 0, 0]);
+    docScene.sync({ ...createAppState(), culling: 'red' }, state(cube));
+    docScene.sync({ ...createAppState(), culling: 'red' }, state({ ...cube, mesh: createPrimitive('cube', { size: 5 }) }));
+    const [entry] = entries(docScene);
+    expect(entry.backs!.geometry).toBe(entry.solid.geometry);
+    docScene.sync({ ...createAppState(), culling: 'red', shading: 'wireframe' }, state(cube));
+    expect(entry.backs!.visible).toBe(false);
+  });
 });
 
 const surface = (alpha?: SurfaceAlpha['mode'], threshold = 0) => {

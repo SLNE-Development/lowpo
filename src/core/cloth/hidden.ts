@@ -36,14 +36,18 @@ export function hiddenFaces(mesh: PolyMesh, points: Float64Array, first: number,
   const at = (v: number): Vec3 => [points[(first + v) * 3], points[(first + v) * 3 + 1], points[(first + v) * 3 + 2]];
   // A garment lies on the skin or a little in it: start a bit under the skin for the ray straight up only.
   const lift = 1e-5;
+  // A ray that meets an edge or corner exactly can slip through between the triangles (symmetric models): a second one
+  // right beside it does not.
+  const blocks = (surface: Surface, origin: Vec3, d: Vec3, from: number, to: number): boolean =>
+    surface.cast(origin, d, from, to) !== null || surface.cast(origin, [d[0] + 1.3e-4, d[1] - 0.7e-4, d[2] + 0.9e-4], from, to) !== null || surface.cast(origin, [d[0] - 0.8e-4, d[1] + 1.1e-4, d[2] - 1.7e-4], from, to) !== null;
   const covered = (p: Vec3, normal: Vec3): boolean => {
-    if (!cloth.cast(madd(p, normal, -0.003), normal, 0, options.reach)) return false;
+    if (!blocks(cloth, madd(p, normal, -0.003), normal, 0, options.reach)) return false;
     const x = perpendicular(normal);
     const y = cross(normal, x);
     const start = madd(p, normal, lift);
     return rays.every((d) => {
       const dir = add(add(mulS(x, d[0]), mulS(y, d[1])), mulS(normal, d[2]));
-      return cloth.cast(start, dir, 0, Infinity) !== null || cloth.cast(madd(p, normal, -0.003), dir, 0, 0.01) !== null || body.cast(start, dir, 1e-4, Infinity) !== null;
+      return blocks(cloth, start, dir, 0, Infinity) || cloth.cast(madd(p, normal, -0.003), dir, 0, 0.01) !== null || body.cast(start, dir, 1e-4, Infinity) !== null;
     });
   };
   // A vertex is shared by many faces: look once.

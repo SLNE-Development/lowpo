@@ -50,6 +50,17 @@ const shapeAtStandardSize: Record<PrimitiveType, Readonly<Record<string, number>
   cone: { radius: 1, height: 2 },
   torus: { radius: 1, minorRadius: 0.25 },
   arc: { innerRadius: 0.5, outerRadius: 1, height: 2 },
+  rounded_cube: { size: 2, bevel: 0.1 },
+  capsule: { radius: 1, height: 2 },
+  hemisphere: { radius: 1 },
+  wedge: { size: 2 },
+  pyramid: { size: 2 },
+  pipe: { innerRadius: 0.5, outerRadius: 1, height: 2 },
+  grid: { size: 2 },
+  stairs: { width: 1, stepHeight: 0.175, stepDepth: 0.28 },
+  ramp: { width: 1, length: 3, rise: 0.5 },
+  spiral_stairs: { innerRadius: 0.5, width: 1, stepHeight: 0.175 },
+  arch: { width: 1, rise: 0.5, legHeight: 1.5, thickness: 0.2, depth: 0.3 },
 };
 
 /**

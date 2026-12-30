@@ -1,31 +1,32 @@
 import { z } from 'zod';
 import type { PolyMesh, Vec3 } from '../types';
+import { createMore, moreShape, moreTypes } from './primitivesMore';
 
-export const primitiveTypes = ['cube', 'plane', 'uv_sphere', 'ico_sphere', 'cylinder', 'cone', 'torus', 'arc'] as const;
+export const primitiveTypes = ['cube', 'plane', 'uv_sphere', 'ico_sphere', 'cylinder', 'cone', 'torus', 'arc', ...moreTypes] as const;
 export type PrimitiveType = (typeof primitiveTypes)[number];
 
 /** Shape parameters. Each primitive reads only the ones that apply to it. */
 export const primitiveShape = {
-  size: z.number().positive().default(2).describe('Edge length of cube / plane'),
+  size: z.number().positive().default(2).describe('Edge length of cube / plane / rounded_cube / wedge / pyramid / grid'),
   dimensions: z
     .tuple([z.number().positive(), z.number().positive(), z.number().positive()])
     .optional()
-    .describe('cube only: edge lengths along X, Y, Z in meters (a box). Overrides size.'),
-  radius: z.number().positive().default(1).describe('Radius of sphere / cylinder / cone / torus (major radius)'),
-  height: z.number().positive().default(2).describe('Height of cylinder / cone / arc (along Y)'),
+    .describe('cube, rounded_cube, wedge, pyramid and grid (which ignores Y): edge lengths along X, Y, Z in meters. Overrides size.'),
+  radius: z.number().positive().default(1).describe('Radius of sphere / cylinder / cone / capsule / hemisphere / torus (major radius)'),
+  height: z.number().positive().default(2).describe('Height of cylinder / cone / arc / pipe (along Y); capsule: of its straight middle part.'),
   segments: z
     .number()
     .int()
     .min(3)
     .max(256)
     .default(32)
-    .describe('Segments around the axis. arc: segments along the arc, over its whole angle (8-16 is plenty for a 90 degree curve).'),
-  rings: z.number().int().min(2).max(128).default(16).describe('Rings of a uv_sphere'),
+    .describe('Segments around the axis. arc: segments along the arc, over its whole angle (8-16 is plenty for a 90 degree curve). arch: pieces of the curve. spiral_stairs: pieces of a full turn.'),
+  rings: z.number().int().min(2).max(128).default(16).describe('Rings of a uv_sphere; capsule and hemisphere use half of them per half sphere.'),
   subdivisions: z.number().int().min(0).max(5).default(2).describe('Subdivision level of an ico_sphere'),
   minorRadius: z.number().positive().default(0.25).describe('Tube radius of a torus'),
   minorSegments: z.number().int().min(3).max(128).default(12).describe('Segments around the torus tube'),
-  innerRadius: z.number().min(0).default(0.5).describe('arc: inner radius in meters, smaller than outerRadius. 0 gives a pie slice (a full disc at angle 360).'),
-  outerRadius: z.number().positive().default(1).describe('arc: outer radius in meters'),
+  innerRadius: z.number().min(0).default(0.5).describe('arc / pipe: inner radius in meters, smaller than outerRadius. For an arc 0 gives a pie slice (a full disc at angle 360). spiral_stairs: radius of the open middle, more than 0.'),
+  outerRadius: z.number().positive().default(1).describe('arc / pipe: outer radius in meters'),
   angle: z
     .number()
     .gt(0)
@@ -39,6 +40,7 @@ export const primitiveShape = {
     .describe(
       'arc: where the arc starts, in degrees around the Y axis. 0 is the +X direction; angles increase counter-clockwise seen from above (+Y), i.e. from +X towards -Z: 90 = -Z, 180 = -X, 270 = +Z. The arc runs from startAngle to startAngle + angle.',
     ),
+  ...moreShape,
 };
 const shapeSchema = z.object(primitiveShape);
 export type PrimitiveShape = z.infer<typeof shapeSchema>;
@@ -63,6 +65,8 @@ export function createPrimitive(type: PrimitiveType, shape: Partial<PrimitiveSha
       return torus(s.radius, s.minorRadius, s.segments, s.minorSegments);
     case 'arc':
       return arc(s.innerRadius, s.outerRadius, s.height, s.angle, s.startAngle, s.segments);
+    default:
+      return createMore(type, s);
   }
 }
 

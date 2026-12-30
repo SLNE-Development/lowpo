@@ -35,7 +35,7 @@ import type { AppState, Armature, Culling, DocState, InstanceSet, PolyMesh, Scen
 import { armatureMarker } from './bones';
 import { addFaceMaterialGroups, addPartGroups,createInstancedMesh, instanceLocalBox, selectionTint, tintInstances, updateInstances, worldBoxOf } from './instancing';
 import { EditView, selectedVertices, type EditMaterials } from './editMesh';
-import { emptyMarker } from './empties';
+import { curveMarker, emptyMarker } from './empties';
 import { DEFAULT_SPHERE, fitClipPlanes } from './framing';
 import { tangentsOverride } from './devFlags';
 import { geometryKey, type GeometryStore, type MeshGeometry } from './geometry';
@@ -216,9 +216,9 @@ export function selectionBox(view: EditView, edit: NonNullable<DocState['edit']>
 /** What is drawn for an armature without bones, so that it can still be seen and picked. */
 const NO_BONES = { display: 'axes', size: 0.1 } as const;
 
-/** What is drawn for an object: its mesh after modifiers and, if it is bound to an armature, in the pose (the CPU deformation, core/rig/skinning.ts), or the marker of an empty or an armature. */
+/** What is drawn for an object: its mesh after modifiers and, if it is bound to an armature, in the pose (the CPU deformation, core/rig/skinning.ts), or the marker of an empty, an armature or a path. */
 const shownMesh = (state: DocState, obj: SceneObject): PolyMesh =>
-  obj.empty ? emptyMarker(obj.empty) : obj.armature ? (obj.armature.bones.length > 0 ? armatureMarker(obj.armature) : emptyMarker(NO_BONES)) : posedMesh(state, obj.id);
+  obj.empty ? emptyMarker(obj.empty) : obj.armature ? (obj.armature.bones.length > 0 ? armatureMarker(obj.armature) : emptyMarker(NO_BONES)) : obj.curve && isMarker(obj) ? curveMarker(obj.curve) : posedMesh(state, obj.id);
 
 /**
  * Draws blended surfaces far to near, by the centre of each mesh's world box (three would go by the origin of

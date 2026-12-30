@@ -1,6 +1,6 @@
 // Content hashes of scene objects, for "replace only what changed" (scene.upsert_mesh, group.sync). DOM-free.
 import { markNames } from '../mesh/topology';
-import type { SceneObject } from '../types';
+import type { Curve, SceneObject } from '../types';
 
 /**
  * Numbers are compared on a grid of 1e-6 (a micrometre for coordinates), so float noise from a generator
@@ -69,6 +69,8 @@ export interface ObjectContent {
   weightedNormals?: boolean;
   visible: boolean;
   meta?: Readonly<Record<string, string | number | boolean>>;
+  /** The control points of a curve object; hashed only when there are some. */
+  curve?: Curve;
 }
 
 /**
@@ -125,6 +127,20 @@ export function contentHash(c: ObjectContent): string {
     h.sep(14).int(c.colors.length);
     for (const face of c.colors) for (const x of face) h.num(x);
   }
+  if (c.curve) {
+    const { kind, points, closed, resolution, surface } = c.curve;
+    h.sep(15).str(kind).int(closed ? 1 : 0).int(resolution).int(points.length);
+    for (const p of points) {
+      for (const v of p.position) h.num(v);
+      for (const handle of [p.in, p.out]) {
+        h.int(handle ? 1 : 0);
+        for (const v of handle ?? []) h.num(v);
+      }
+      h.num(p.scale ?? 1).num(p.tilt ?? 0);
+    }
+    // The outline of a surface is small and plain data.
+    h.str(surface ? JSON.stringify(surface) : '');
+  }
   return h.hex();
 }
 
@@ -154,6 +170,7 @@ export function objectHash(obj: SceneObject): string {
       weightedNormals: obj.weightedNormals,
       visible: obj.visible,
       meta: obj.meta,
+      curve: obj.curve,
     });
     cache.set(obj, hash);
   }

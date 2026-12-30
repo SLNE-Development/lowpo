@@ -17,7 +17,7 @@ import { MAT, poseMatrices } from '../rig/pose';
 import { facing, stature } from '../rig/retarget';
 import { IDENTITY3, mul3, rotationOf, sub, turn } from '../rig/rotation';
 import { influencesOf } from '../rig/weights';
-import { activeDoc } from '../state';
+import { requireSheets, requireSnapshots } from '../capture/run';
 import { shadings, type Bone, type DocState, type Vec3 } from '../types';
 import { armatureAt, armatureOf, armatureRef, clipParam, frameParam, longWork, round3, round4, roundVec, viewClip, type ArmatureObject } from './figureShared';
 import { defineCommand, docState, withWarnings, type AnyCommand } from './registry';
@@ -70,9 +70,8 @@ export const motionCommands = [
     history: false,
     async run(ctx, p) {
       await initModifiers().catch(() => {});
-      const { viewport, agent } = ctx.services;
-      if (!viewport) throw new Error('The 3D viewport is not ready yet');
-      if (!agent) throw new Error('Picture sheets need the desktop editor (the agent tools service is not available)');
+      const snapshots = requireSnapshots(ctx.services);
+      const agent = requireSheets(ctx.services);
       if (p.saveTo && !/\.png$/i.test(p.saveTo)) throw new Error('`saveTo` must end in .png');
       const { state, clip } = viewClip(docState(ctx), p.clip);
       const object = armatureOf(state, p.armatureId);
@@ -104,18 +103,20 @@ export const motionCommands = [
       const direct = orient(armatureAt(state, object.id, 0));
       const cameras = p.views.map((v) => cameraAround(bounds, direct(VIEWS[v]), p.tileWidth / p.tileHeight));
       const sheet = gridContactSheet(total, p.tileWidth, p.tileHeight, frames.length);
-      const doc = activeDoc(ctx.get());
+      // One call per frame for all views; the bones alone need no renderer at all.
+      const onlyIds = [...meshes, ...extra];
+      const pictures: string[][] = [];
+      for (const frame of frames) {
+        if (onlyIds.length === 0) break;
+        const drawn = await snapshots.render(animatedState(state, frame), cameras, { width: p.tileWidth, height: p.tileHeight, shading: p.shading, onlyIds });
+        pictures.push(drawn.pictures.map((q) => q.base64));
+      }
       const tiles: ComposeTile[] = [];
       const pathOf = (bone: Bone) => samples.map((s) => s.get(bone.id)!.head);
       for (const [row, view] of p.views.entries()) {
         const camera = cameras[row];
         for (const [column, frame] of frames.entries()) {
           const { tile, image } = sheet.tiles[row * frames.length + column];
-          const shown = animatedState({ ...state, selection: [], activeId: null, edit: null }, frame);
-          const shot = await viewport.screenshot(
-            { width: image.width, height: image.height, view: 'current', camera, fit: false, onlyIds: [...meshes, ...extra, ...(meshes.length + extra.length === 0 ? [object.id] : [])], shading: p.shading, xray: false, offscreen: true },
-            { id: doc.id, state: shown },
-          );
           const at = (q: Vec3): [number, number][] => {
             const s = projectToRect(q, camera, image);
             return s ? [[Math.round(s.x * 10) / 10, Math.round(s.y * 10) / 10]] : [];
@@ -127,7 +128,7 @@ export const motionCommands = [
             if (line.length === 2) lines.push({ points: line, color: '#e6e3da', width: 2 });
           }
           tracked.forEach((bone, i) => lines.push({ points: pathOf(bone).flatMap(at), color: colorOf(bone, i), width: 1.5, dots: at(now.get(bone.id)!.head) }));
-          tiles.push({ base64: shot.base64, tile, image, label: `${view} | ${frame}`, lines, ...(column === 0 && row === 0 ? { annotations: tracked.flatMap((bone, i) => at(now.get(bone.id)!.head).map(([x, y]) => ({ x, y, text: nameOf.get(bone.id) ?? bone.name, color: colorOf(bone, i) }))) } : {}) });
+          tiles.push({ base64: pictures[column]?.[row] ?? null, tile, image, label: `${view} | ${frame}`, lines, ...(column === 0 && row === 0 ? { annotations: tracked.flatMap((bone, i) => at(now.get(bone.id)!.head).map(([x, y]) => ({ x, y, text: nameOf.get(bone.id) ?? bone.name, color: colorOf(bone, i) }))) } : {}) });
         }
       }
       const png = await agent.composeSheet({ width: sheet.width, height: sheet.height, labelHeight: sheet.labelHeight, fontSize: sheet.fontSize, tiles });

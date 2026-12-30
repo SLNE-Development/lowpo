@@ -40,7 +40,7 @@ export function boundsOfPoints(points: Iterable<readonly number[]>): Bounds | nu
 }
 
 /** A camera looking against `direction` (from the figure to the camera) in which the box just fits, with a small margin. */
-export function cameraAround(b: Bounds, direction: Vec3, aspect: number, fov = 30): ScreenshotCamera {
+export function cameraAround(b: Bounds, direction: Vec3, aspect: number, fov = 30): Required<ScreenshotCamera> {
   const center = mulS(add(b.min, b.max), 0.5);
   const back = unit(direction);
   const right = unit(cross([0, 1, 0], back), [1, 0, 0]);

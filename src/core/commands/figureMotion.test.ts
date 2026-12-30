@@ -1,21 +1,20 @@
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { AgentToolsService, ComposeRequest } from '../agent/service';
 import { initModifiers } from '../modifiers/evaluate';
-import type { ScreenshotOptions, Vec3, ViewportService } from '../types';
+import type { SnapshotOptions, SnapshotService } from '../capture/service';
+import type { DocState, ScreenshotCamera, Vec3 } from '../types';
 import { addBoxPerson, figureApp, type FigureApp } from './figureTesting';
 
 let app: FigureApp;
-let shots: ScreenshotOptions[];
+type Camera = Required<ScreenshotCamera>;
+let shots: { state: DocState; views: Camera[]; options: SnapshotOptions }[];
 let sheets: ComposeRequest[];
-const viewport: ViewportService = {
-  screenshot: async (opts) => {
-    shots.push(opts);
-    return { base64: 'AAAA', views: [], width: opts.width, height: opts.height, backend: 'webgpu' };
+const snapshots: SnapshotService = {
+  render: async (state, views, options) => {
+    shots.push({ state, views: views as Camera[], options });
+    return { pictures: views.map((camera, i) => ({ name: `${i}`, camera: camera as Camera, base64: `P${shots.length}.${i}` })), width: options.width, height: options.height, bounds: null, triangles: 0, objects: 0, warnings: [] };
   },
-  getCamera: () => ({ position: [0, 0, 5], target: [0, 0, 0] }),
-  setCamera: () => {},
-  setView: () => {},
-  frame: () => {},
+  pick: async () => [],
 };
 const written: string[] = [];
 const agent: AgentToolsService = {
@@ -29,7 +28,7 @@ beforeAll(() => initModifiers());
 beforeEach(() => {
   shots = [];
   sheets = [];
-  app = figureApp({ viewport, agent, synchronousJobs: true });
+  app = figureApp({ snapshots, agent, synchronousJobs: true });
 });
 
 const FRAMES = 24;
@@ -123,11 +122,20 @@ describe('clip.sheet', () => {
     const id = await walker();
     const report = await app.run('clip.sheet', { armatureId: id, views: ['left', 'front'], count: 6 });
     expect(report.frames).toEqual([0, 5, 9, 14, 18, 23]);
-    expect(shots).toHaveLength(12);
-    expect(shots.slice(0, 6).every((s) => JSON.stringify(s.camera) === JSON.stringify(shots[0].camera))).toBe(true);
+    // Only bones: nothing to render, they are drawn as lines.
+    expect(shots).toHaveLength(0);
+    expect(sheets[0].tiles).toHaveLength(12);
+    const box = (await app.run('scene.add_primitive', { type: 'cube', name: 'Door' })).id;
+    await app.run('clip.sheet', { armatureId: id, views: ['left', 'front'], count: 6, ids: [box] });
+    // One call per frame, the same two cameras in all of them.
+    expect(shots).toHaveLength(6);
+    expect(shots.every((s) => JSON.stringify(s.views) === JSON.stringify(shots[0].views))).toBe(true);
+    expect(shots[0].options.onlyIds).toEqual([box]);
     // Seen from its left side: the camera stands at +X.
-    expect(shots[0].camera!.position[0]).toBeGreaterThan(2);
-    expect(shots[6].camera!.position[2]).toBeGreaterThan(2);
+    expect(shots[0].views[0].position[0]).toBeGreaterThan(2);
+    expect(shots[0].views[1].position[2]).toBeGreaterThan(2);
+    // Rows are views, columns are frames.
+    expect(sheets[1].tiles.map((t) => t.base64).slice(5, 8)).toEqual(['P6.0', 'P1.1', 'P2.1']);
     const [tile, second] = sheets[0].tiles;
     expect(tile.label).toBe('left | 0');
     // Four paths and the bones, all inside the picture.

@@ -337,7 +337,7 @@ function Menus() {
         <Submenu title={t.menu.export}>
           <ActionItem id="file.export_glb" title={t.menu.exportGlb} />
           <ActionItem id="file.export_gltf" title={t.menu.exportGltf} />
-          {(['obj', 'stl', 'ply', 'usdz'] as const).map((format) => (
+          {(['fbx', 'obj', 'stl', 'ply', 'usdz'] as const).map((format) => (
             <ActionItem key={format} id={`file.export_${format}`} title={t.files.menu[format]} />
           ))}
           <ActionItem id="file.export_json" title={t.files.menu.json} />

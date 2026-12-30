@@ -2,7 +2,8 @@ import { z } from 'zod';
 import { MAX_KEYS, MAX_KEY_FRAME, animationForFile, animationSchema, countKeys, repairAnimation } from './animation';
 import { repairAssetMaterials } from './assets/model';
 import { allClips, normalizeClips } from './clips';
-import { encodeItems, encodeMesh, expandCompact, rawWeights, readWeights } from './fileFormat';
+import { parseExportTargets } from './exportOnSave';
+import { encodeItems,encodeMesh, expandCompact, rawWeights, readWeights } from './fileFormat';
 import { shadingFields, withoutShadingFields, type ShadingFields } from './mesh/normals';
 import { polyMeshSchema } from './mesh/polymesh';
 import { repairRig, repairSkins } from './rig/edit';
@@ -205,6 +206,8 @@ const projectSchema = z.object({
   // Assets placed in the document and named areas (core/assets, core/scatter); absent when unused.
   assets: z.array(assetSchema).optional(),
   areas: z.array(areaSchema).optional(),
+  // Model files written on save (core/exportOnSave.ts), read leniently entry by entry.
+  exportOnSave: z.unknown().optional(),
 });
 
 export const PROJECT_EXTENSION = 'lowpo';
@@ -249,6 +252,7 @@ export function serializeProject(doc: Doc, opts: { compact?: boolean } = {}): st
     ...(doc.state.rootObject ? { rootObject: doc.state.rootObject } : {}),
     ...(Object.keys(assets).length > 0 ? { assets: Object.values(assets).map((a) => (compact ? { ...a, mesh: encodeMesh(a.mesh) } : a)) } : {}),
     ...(doc.state.areas && Object.keys(doc.state.areas).length > 0 ? { areas: Object.values(doc.state.areas) } : {}),
+    ...(doc.state.exportOnSave?.length ? { exportOnSave: doc.state.exportOnSave } : {}),
   };
   return JSON.stringify(project, finiteNumbers);
 }
@@ -353,6 +357,7 @@ export function parseProject(json: string): { name: string; state: DocState } {
   } catch (error) {
     throw new Error(`Not a valid Lowpo file: ${error instanceof Error ? error.message : String(error)}`);
   }
+  const targets = parseExportTargets(parsed.data.exportOnSave);
   return {
     name: parsed.data.name,
     state: {
@@ -371,6 +376,7 @@ export function parseProject(json: string): { name: string; state: DocState } {
       ...(parsed.data.render !== undefined && parsed.data.render !== null ? { render: parseRenderSettings(parsed.data.render) } : {}),
       ...(Object.keys(assets).length > 0 ? { assets: repairedAssets.assets } : {}),
       ...(parsed.data.areas && parsed.data.areas.length > 0 ? { areas: Object.fromEntries(parsed.data.areas.map((a) => [a.id, a])) } : {}),
+      ...(targets.length > 0 ? { exportOnSave: targets } : {}),
     },
   };
 }

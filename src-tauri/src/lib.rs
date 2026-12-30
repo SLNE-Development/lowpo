@@ -105,6 +105,7 @@ pub fn run() {
       updater::startup_files,
       batch_files::batch_list_files,
       batch_files::batch_stat,
+      batch_files::batch_folder_exists,
       batch_files::batch_read_text,
       batch_files::batch_read_bytes,
       batch_files::batch_write_text,

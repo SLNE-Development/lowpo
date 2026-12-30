@@ -1019,7 +1019,7 @@ export const en: Dictionary = {
     import: 'Import…',
     exportAs: (format: string) => `Export as ${format}`,
     formats: { glb: 'glTF Binary', gltf: 'glTF', fbx: 'FBX', obj: 'Wavefront OBJ', stl: 'STL', ply: 'PLY', usdz: 'USDZ', json: 'Minecraft Java Model' },
-    menu: { fbx: 'FBX (Unity)', obj: 'OBJ (Wavefront)', stl: 'STL (3D Printing)', ply: 'PLY', usdz: 'USDZ (AR)', json: 'Minecraft Java Model (.json)' },
+    menu: { fbx: 'FBX',obj: 'OBJ (Wavefront)', stl: 'STL (3D Printing)', ply: 'PLY', usdz: 'USDZ (AR)', json: 'Minecraft Java Model (.json)' },
     written: (format: string) => `${format} file written`,
     imported: 'Imported',
     importedObjects: (n: number) => `${num(n)} ${n === 1 ? 'object' : 'objects'} added`,

@@ -50,6 +50,10 @@ export function memoryBatch(initial: Readonly<Record<string, string | Uint8Array
       async stat(path) {
         return disk.has(path) ? info(path) : null;
       },
+      /** Folders are where files are. */
+      async folderExists(path) {
+        return [...disk.keys()].some((file) => file.startsWith(`${path.replace(/\/$/, '')}/`));
+      },
     },
   };
 }

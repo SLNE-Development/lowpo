@@ -233,7 +233,7 @@ pub fn extension(path: &str) -> String {
 pub const IMPORT_EXTENSIONS: [&str; 6] = ["glb", "gltf", "obj", "stl", "ply", "fbx"];
 /// 3D formats `export.file` writes, by extension.
 /// `json` is a Minecraft Java block/item model (Minecraft documents only).
-pub const EXPORT_EXTENSIONS: [&str; 7] = ["glb", "gltf", "obj", "stl", "ply", "usdz", "json"];
+pub const EXPORT_EXTENSIONS: [&str; 8] = ["glb", "gltf", "fbx", "obj", "stl", "ply", "usdz", "json"];
 /// Images that can become textures.
 pub const IMAGE_EXTENSIONS: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
 /// Largest file that is read for import: 192 MB, which is 256 MB as base64 (the limit of `import.file`).
@@ -339,28 +339,50 @@ pub async fn write_obj_bundle(
     .map(|n| n.to_string_lossy().into_owned())
     .unwrap_or_default();
 
-  let side_path = |name: &str, allowed: &[&str]| -> Result<(String, String), String> {
-    let safe = safe_file_name(name).ok_or_else(|| format!("\"{name}\" is not a usable file name"))?;
-    if !allowed.contains(&extension(&safe).as_str()) {
-      return Err(format!("The side file \"{name}\" must end in .{}", allowed.join(" or .")));
-    }
-    Ok((folder.join(&safe).to_string_lossy().into_owned(), safe))
-  };
-
   // Validate everything before the first write.
-  let (mtl_path, mtl_file) = side_path(mtl_name, &["mtl"])?;
-  let mut decoded = Vec::with_capacity(images.len());
-  for image in images {
-    let (image_path, image_file) = side_path(&image.name, &IMAGE_EXTENSIONS)?;
-    decoded.push((image_path, image_file, decode_base64(&image.base64)?));
-  }
+  let (mtl_path, mtl_file) = side_path(folder, mtl_name, &["mtl"])?;
+  let decoded = decode_images(folder, images)?;
 
   write_bytes(path, text.as_bytes()).await?;
   write_bytes(&mtl_path, mtl.as_bytes()).await?;
   let mut written = vec![obj_name, mtl_file];
-  for (image_path, image_file, bytes) in decoded {
-    write_bytes(&image_path, &bytes).await?;
-    written.push(image_file);
+  written.extend(write_images(decoded).await?);
+  Ok(written)
+}
+
+/// Writes a binary export (.fbx) and its texture images next to it, under the same rules as `write_obj_bundle`.
+/// Returns the names of the images.
+pub async fn write_with_images(path: &str, bytes: &[u8], images: &[SideFile]) -> Result<Vec<String>, String> {
+  let decoded = decode_images(Path::new(path).parent().unwrap_or(Path::new("")), images)?;
+  write_bytes(path, bytes).await?;
+  write_images(decoded).await
+}
+
+/// The path and the safe name of a side file in `folder`; its extension must be one of `allowed`.
+fn side_path(folder: &Path, name: &str, allowed: &[&str]) -> Result<(String, String), String> {
+  let safe = safe_file_name(name).ok_or_else(|| format!("\"{name}\" is not a usable file name"))?;
+  if !allowed.contains(&extension(&safe).as_str()) {
+    return Err(format!("The side file \"{name}\" must end in .{}", allowed.join(" or .")));
+  }
+  Ok((folder.join(&safe).to_string_lossy().into_owned(), safe))
+}
+
+type DecodedImage = (String, String, Vec<u8>);
+
+fn decode_images(folder: &Path, images: &[SideFile]) -> Result<Vec<DecodedImage>, String> {
+  let mut decoded = Vec::with_capacity(images.len());
+  for image in images {
+    let (path, name) = side_path(folder, &image.name, &IMAGE_EXTENSIONS)?;
+    decoded.push((path, name, decode_base64(&image.base64)?));
+  }
+  Ok(decoded)
+}
+
+async fn write_images(images: Vec<DecodedImage>) -> Result<Vec<String>, String> {
+  let mut written = Vec::with_capacity(images.len());
+  for (path, name, bytes) in images {
+    write_bytes(&path, &bytes).await?;
+    written.push(name);
   }
   Ok(written)
 }
@@ -583,7 +605,7 @@ pub async fn project_file_times(paths: Vec<String>) -> Result<Vec<Option<u64>>, 
 #[tauri::command]
 pub async fn write_binary_file(path: String, base64: String) -> Result<(), String> {
   // 3D exports and rendered images (the save dialogs of `src/bridge/files.ts`).
-  require_extension(&path, &["glb", "stl", "ply", "usdz", "png", "jpg", "jpeg", "webp"])?;
+  require_extension(&path, &["glb", "fbx", "stl", "ply", "usdz", "png", "jpg", "jpeg", "webp"])?;
   write_bytes(&path, &decode_base64(&base64)?).await
 }
 

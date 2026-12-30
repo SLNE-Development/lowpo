@@ -21,6 +21,7 @@ export function createBatchService(): BatchService | null {
       writeText: (path, contents) => invoke<void>('batch_write_text', { path, contents }),
       writeBytes: (path, bytes) => invoke<void>('batch_write_bytes', { path, base64: toBase64(bytes) }),
       stat: (path) => invoke<BatchFile | null>('batch_stat', { path }),
+      folderExists: (path) => invoke<boolean>('batch_folder_exists', { path }),
     },
   };
 }

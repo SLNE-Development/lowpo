@@ -15,4 +15,5 @@ export const arrangeTitles: Record<string, string> = {
   'anchor.list': 'List Anchor Points',
   'anchor.remove': 'Remove Anchor Points',
   'anchor.join': 'Join Parts at Anchor Points',
+  'export.on_save': 'Export on Save',
 };

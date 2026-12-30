@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { parseProject, serializeProject } from '../project';
 import { writeLinkedTextures, type SkipCode } from './library';
+import { runExportTargets } from '../exportOnSave';
 import { docFormat } from '../formats';
 import { defaultRenderSettings, mergeRenderSettings, renderSettingsPatchShape, type RenderSettingsPatch } from '../render';
 import { currentHistoryIndex, englishHistoryLabel, gotoHistory, historyEntries } from '../history';
@@ -246,7 +247,7 @@ export const documentCommands = [
     internal: true,
     title: 'Als gespeichert markieren',
     description:
-      'Mark a document as saved and remember its file path. Called after the project file was written. With the revision of document_serialize the document only counts as saved if it still has the serialized content; otherwise it stays unsaved (path and name are taken over either way). The result has unsavedChanges: true if the document stays unsaved. Linked textures whose pixels changed are written back into their texture library files; the result lists them under library { written, failed, skipped }. skipped (only present if not empty) names the textures, as { textureId, location, reason, code, file }, that were not written because the library file has pixels the document did not load or write itself (code "differs"), is refused ("refused"), a second texture was written to the same file ("sameFile"), or a library source is unavailable ("sourceUnavailable"). The save that skipped painting of its own leaves the document unsaved and lists those textures under unsavedTextures ({ textureId, location, code }, code as in skipped); this is not a change made while saving, so saving again does not help: every later save keeps the document unsaved and lists them again for as long as the texture shows that image, until the image is written with library_save_texture (which writes such a texture anyway), is replaced by the library version, or is changed. Exception, code "sourceUnavailable": reconnect the library source and save again; do not use library_save_texture for it, that would write the image into the project instead of the library file. The project file holds the painting, but the library file replaces it the next time the file is opened unless it was written. A revision that is not known (any more) writes no library file and leaves the document unsaved.',
+      'Mark a document as saved and remember its file path. Called after the project file was written. With the revision of document_serialize the document only counts as saved if it still has the serialized content; otherwise it stays unsaved (path and name are taken over either way). The result has unsavedChanges: true if the document stays unsaved. Linked textures whose pixels changed are written back into their texture library files; the result lists them under library { written, failed, skipped }. skipped (only present if not empty) names the textures, as { textureId, location, reason, code, file }, that were not written because the library file has pixels the document did not load or write itself (code "differs"), is refused ("refused"), a second texture was written to the same file ("sameFile"), or a library source is unavailable ("sourceUnavailable"). The save that skipped painting of its own leaves the document unsaved and lists those textures under unsavedTextures ({ textureId, location, code }, code as in skipped); this is not a change made while saving, so saving again does not help: every later save keeps the document unsaved and lists them again for as long as the texture shows that image, until the image is written with library_save_texture (which writes such a texture anyway), is replaced by the library version, or is changed. Exception, code "sourceUnavailable": reconnect the library source and save again; do not use library_save_texture for it, that would write the image into the project instead of the library file. The project file holds the painting, but the library file replaces it the next time the file is opened unless it was written. A revision that is not known (any more) writes no library file and leaves the document unsaved. With a revision the model files of export_on_save are written too and listed under exports ({ path, bytes, files, warnings } or { path, error }).',
     params: z.object({
       id: docIdParam,
       filePath: z.string().optional().describe('The file that was written. The editor only saves to paths ending in .lowpo; for any other it asks for a new one.'),
@@ -287,11 +288,14 @@ export const documentCommands = [
         });
       });
       const listed = library && [library.written, library.failed, library.skipped ?? []].some((list) => list.length > 0);
+      // Only after a file was really written (its text has a revision).
+      const exports = revision && saved ? await runExportTargets(ctx.services, saved, p.filePath ?? doc.filePath) : [];
       return {
         ok: true,
         ...(unsavedChanges ? { unsavedChanges } : {}),
         ...(unsavedTextures.length > 0 ? { unsavedTextures } : {}),
         ...(listed ? { library } : {}),
+        ...(exports.length > 0 ? { exports } : {}),
       };
     },
   }),

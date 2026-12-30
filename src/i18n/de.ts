@@ -1056,7 +1056,7 @@ export const de = {
     /** Format names: file dialog filters, export actions and toasts. */
     formats: { glb: 'glTF Binär', gltf: 'glTF', fbx: 'FBX', obj: 'Wavefront OBJ', stl: 'STL', ply: 'PLY', usdz: 'USDZ', json: 'Minecraft-Java-Modell' },
     /** Entries of the export submenu that the menu area does not have. */
-    menu: { fbx: 'FBX (Unity)', obj: 'OBJ (Wavefront)', stl: 'STL (3D-Druck)', ply: 'PLY', usdz: 'USDZ (AR)', json: 'Minecraft-Java-Modell (.json)' },
+    menu: { fbx: 'FBX',obj: 'OBJ (Wavefront)', stl: 'STL (3D-Druck)', ply: 'PLY', usdz: 'USDZ (AR)', json: 'Minecraft-Java-Modell (.json)' },
     written: (format: string) => `${format}-Datei geschrieben`,
     imported: 'Importiert',
     importedObjects: (n: number) => `${num(n)} ${n === 1 ? 'Objekt' : 'Objekte'} hinzugefügt`,

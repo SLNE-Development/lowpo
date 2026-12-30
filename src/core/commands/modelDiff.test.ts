@@ -47,7 +47,7 @@ describe('model.diff', () => {
   });
 
   it('compares files of different formats with each other and with the open document', async () => {
-    await run('material.assign', { materialId: 'Red', objectIds: ['Body'] });
+    await run('material.assign', { materialId: 'Red', ids: ['Body'] });
     const doc = activeDoc(app);
     disk.disk.set('C:/a.lowpo', { data: serializeProject(doc), modified: 1 });
     const obj = await run('export.file', { format: 'obj' });

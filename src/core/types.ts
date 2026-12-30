@@ -7,6 +7,7 @@ import type { UpdateService } from './update';
 import type { AgentToolsService } from './agent/service';
 import type { BatchService } from './batch/service';
 import type { SnapshotService } from './capture/service';
+import type { ExportTarget } from './exportOnSave';
 import type { MinecraftAssetsService } from './minecraftAssets';
 import type { ModelFileService } from './modelFiles';
 import type { PixelOp, TextureTransform } from './pixelOps';
@@ -587,6 +588,8 @@ export interface DocState {
   readonly assets?: Readonly<Record<string, AssetDef>>;
   /** Named areas (`area.define`), by id. Absent = none. */
   readonly areas?: Readonly<Record<string, AreaDef>>;
+  /** Model files that saving the document writes as well (core/exportOnSave.ts). Absent = none. */
+  readonly exportOnSave?: readonly ExportTarget[];
 }
 
 export const docFormats = ['free', 'minecraft_java'] as const;

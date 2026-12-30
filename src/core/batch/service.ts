@@ -27,6 +27,7 @@ export interface BatchFileService {
   writeBytes(path: string, bytes: Uint8Array): Promise<void>;
   /** Null for a file that does not exist. */
   stat(path: string): Promise<BatchFile | null>;
+  folderExists(path: string): Promise<boolean>;
 }
 
 export interface BatchService {

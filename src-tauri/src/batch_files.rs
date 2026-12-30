@@ -114,6 +114,11 @@ pub async fn batch_stat(path: String) -> Option<BatchFile> {
   tauri::async_runtime::spawn_blocking(move || describe(Path::new(&path))).await.ok().flatten()
 }
 
+#[tauri::command]
+pub async fn batch_folder_exists(path: String) -> bool {
+  tauri::async_runtime::spawn_blocking(move || Path::new(&path).is_absolute() && Path::new(&path).is_dir()).await.unwrap_or(false)
+}
+
 /// What commands over many files read and write as text, and as bytes. Never programs or scripts: the paths come from
 /// AI clients.
 const TEXT_EXTENSIONS: [&str; 10] = ["lowpo", "json", "obj", "mtl", "gltf", "svg", "csv", "tsv", "md", "py"];

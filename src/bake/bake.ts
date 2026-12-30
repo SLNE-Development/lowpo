@@ -1,6 +1,7 @@
 // The baking loop: plain typed arrays in, pixels out. DOM-free, so it runs in a worker and in tests.
 import { Bvh } from './bvh';
 import { dilate } from './dilate';
+import { findSource, type SourceHit } from './find';
 import { rasterizeTriangle } from './raster';
 import { openness } from './occlusion';
 import { hammersley } from './sampling';
@@ -179,10 +180,7 @@ function normalShader(job: NormalJob, bvh: Bvh): Shader {
   const sourceNormals = job.scene.normals;
   const sourcePositions = job.scene.positions;
   const maxDistance = job.maxDistance;
-  // A source lying exactly on the target must be found by one of the two rays.
-  const tMin = -1e-7 * maxDistance;
-  // Far enough to leave the surface a ray starts on.
-  const skip = 1e-5 * maxDistance;
+  const hit: SourceHit = { triangle: -1, u: 0, v: 0, along: 0 };
   const frame = new Float64Array(9);
   const m = new Float64Array(3);
   let o = 0;
@@ -209,49 +207,10 @@ function normalShader(job: NormalJob, bvh: Bvh): Shader {
       const py = p[o + 1] * b0 + p[o + 4] * b1 + p[o + 7] * b2;
       const pz = p[o + 2] * b0 + p[o + 5] * b1 + p[o + 8] * b2;
 
-      // Outwards and inwards; of the two nearest surfaces that face the way the target does, the closer one.
-      let triangle = -1;
-      /** Where the hit is along the normal: positive outside the target, negative inside. */
-      let signed = Infinity;
-      let u = 0;
-      let v = 0;
-      if (bvh.closest(px, py, pz, nx, ny, nz, tMin, maxDistance, true, nx, ny, nz)) {
-        triangle = bvh.hitTriangle;
-        signed = bvh.hitT;
-        u = bvh.hitU;
-        v = bvh.hitV;
-      }
-      if (bvh.closest(px, py, pz, -nx, -ny, -nz, tMin, maxDistance, true, nx, ny, nz) && Math.abs(bvh.hitT) < Math.abs(signed)) {
-        triangle = bvh.hitTriangle;
-        signed = -bvh.hitT;
-        u = bvh.hitU;
-        v = bvh.hitV;
-      }
-      if (triangle === -1) return false;
-
-      // Sources may run through each other (a bump pushed into a body): a surface inside another
-      // source is not what one sees. Going outwards from the hit, leaving a solid first (through a
-      // surface facing outwards) means the hit was buried, and that outer surface takes its place.
-      // Meeting a surface from behind, or nothing, means the hit is the visible one.
-      let along = signed;
-      for (let step = 0; step < 16; step++) {
-        if (!bvh.closest(px + nx * along, py + ny * along, pz + nz * along, nx, ny, nz, skip, maxDistance - along)) break;
-        const g = bvh.hitTriangle * 9;
-        const e1x = sourcePositions[g + 3] - sourcePositions[g];
-        const e1y = sourcePositions[g + 4] - sourcePositions[g + 1];
-        const e1z = sourcePositions[g + 5] - sourcePositions[g + 2];
-        const e2x = sourcePositions[g + 6] - sourcePositions[g];
-        const e2y = sourcePositions[g + 7] - sourcePositions[g + 1];
-        const e2z = sourcePositions[g + 8] - sourcePositions[g + 2];
-        if (!((e1y * e2z - e1z * e2y) * nx + (e1z * e2x - e1x * e2z) * ny + (e1x * e2y - e1y * e2x) * nz > 0)) break;
-        along += bvh.hitT;
-        triangle = bvh.hitTriangle;
-        u = bvh.hitU;
-        v = bvh.hitV;
-      }
-
+      if (!findSource(bvh, sourcePositions, px, py, pz, nx, ny, nz, maxDistance, hit)) return false;
+      const { u, v } = hit;
       // The source's shading normal at the hit.
-      const s = triangle * 9;
+      const s = hit.triangle * 9;
       const w = 1 - u - v;
       const sx = sourceNormals[s] * w + sourceNormals[s + 3] * u + sourceNormals[s + 6] * v;
       const sy = sourceNormals[s + 1] * w + sourceNormals[s + 4] * u + sourceNormals[s + 7] * v;

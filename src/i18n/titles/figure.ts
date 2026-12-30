@@ -22,4 +22,8 @@ export const figureTitles: Record<string, string> = {
   'skin.transfer_weights': 'Transfer Weights',
   'clip.sheet': 'Picture Sheet of a Motion',
   'clip.check': 'Check Motion',
+  'physics.drop': 'Let Objects Fall',
+  'physics.pendulum': 'Let Objects Swing',
+  'physics.rope': 'Simulate Rope',
+  'physics.cloth': 'Simulate Cloth',
 };

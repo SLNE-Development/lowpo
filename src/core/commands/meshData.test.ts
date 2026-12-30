@@ -238,6 +238,20 @@ const rows: Row[] = [
     // The second cube is two steps of its own.
     steps: 4,
   },
+  // The two seams meet at a corner, which becomes a triangle: one of its edges joins them. A bevelled edge is not sharp any more.
+  { command: 'modifier.apply', carries: true, note: 'bevel', allNew: true, apply: modifier({ type: 'bevel', width: 0.2 }), seams: 3, sharp: 0, linear: true, steps: 2 },
+  { command: 'modifier.apply', carries: true, note: 'solidify', apply: modifier({ type: 'solidify', thickness: 0.2 }), seams: 4, sharp: 4, steps: 2 },
+  { command: 'modifier.apply', note: 'deform', sameCorners: true, apply: modifier({ type: 'deform', deformation: 'twist', angle: 30 }), seams: 2, sharp: 2, steps: 2 },
+  {
+    command: 'modifier.apply', note: 'shrinkwrap', sameCorners: true,
+    apply: async (id) => modifier({ type: 'shrinkwrap', targetId: await otherCube(), distance: 1 })(id),
+    seams: 2, sharp: 2, steps: 4,
+  },
+  { command: 'modifier.apply', note: 'lattice', sameCorners: true, apply: modifier({ type: 'lattice', handles: [{ at: [0, 1, 0], offset: [0, 1, 0] }] }), seams: 2, sharp: 2, steps: 2 },
+  { command: 'modifier.apply', note: 'displace', sameCorners: true, apply: modifier({ type: 'displace' }), seams: 2, sharp: 2, steps: 2 },
+  { command: 'modifier.apply', carries: true, note: 'curve', apply: modifier({ type: 'curve', points: [[0, 0, 0], [0, 0, 20]], count: 2, align: false }), seams: 4, sharp: 4, steps: 2 },
+  { command: 'modifier.apply', carries: true, note: 'weld', apply: modifier({ type: 'weld', mergeDistance: 0.01 }), seams: 2, sharp: 2, linear: true, steps: 2 },
+  { command: 'modifier.apply', note: 'weighted_normals', sameUvs: true, apply: modifier({ type: 'weighted_normals' }), seams: 2, sharp: 2, steps: 2 },
   {
     command: 'scene.boolean', carries: true, allNew: true,
     apply: async (id) => {

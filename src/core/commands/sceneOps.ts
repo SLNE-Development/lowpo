@@ -19,6 +19,7 @@ import { meshStats, polyMeshSchema } from '../mesh/polymesh';
 import { createPrimitive, primitiveShape, primitiveTypes } from '../mesh/primitives';
 import { relativeMatrix, type Mat } from '../modifiers/boolean';
 import { applyModifier, evaluateObject, initModifiers } from '../modifiers/evaluate';
+import { hasTarget, mirroredModifier, needsEngine } from '../modifiers/kinds';
 import { withTransform } from '../modifiers/worldOffsets';
 import { raycast } from '../raycast';
 import { copyModifiers } from '../modifiers/copy';
@@ -69,7 +70,7 @@ function targets(state: DocState, ids: readonly string[] | undefined, groupId: s
 async function settle(ctx: CommandContext, pick: (state: DocState) => string[]): Promise<{ state: DocState; ids: string[] }> {
   const state = docState(ctx);
   const ids = pick(state);
-  if (!ids.some((id) => state.objects[id].modifiers.some((m) => m.type === 'boolean' && m.enabled))) return { state, ids };
+  if (!ids.some((id) => needsEngine(state.objects[id].modifiers))) return { state, ids };
   await initModifiers().catch(() => {});
   const now = docState(ctx);
   return { state: now, ids: pick(now) };
@@ -145,8 +146,9 @@ function bakeIntoInstances(obj: SceneObject, m: Mat): InstanceSet {
   const set = obj.instances!;
   const fail = (reason: string) => new Error(`Cannot apply the transform of the instance set "${obj.name}": ${reason}`);
   // The cutter of a boolean sits relative to the set's transform, so baking would change the shape of every instance.
-  if (obj.modifiers.some((x) => x.type === 'boolean')) {
-    throw fail('it has a boolean modifier, whose target is placed relative to the set, so every instance would change shape; remove the modifier first (modifier.remove)');
+  const bound = obj.modifiers.find(hasTarget);
+  if (bound) {
+    throw fail(`it has a ${bound.type} modifier, whose target is placed relative to the set, so every instance would change shape; remove the modifier first (modifier.remove)`);
   }
   if ([obj.transform, ...set.items].some((t) => t.scale.includes(0))) throw fail('the set or one of its instances has a scale of 0');
   // Instances are drawn with one instanced mesh, which cannot turn the faces of single mirrored instances around.
@@ -253,16 +255,7 @@ function mirrorObject(obj: SceneObject, axis: number, pivot: Vec3): Pick<SceneOb
   // world-space offset along the world axis instead), and the turn about the two other axes runs the other way.
   // Not withTransform: the mesh is mirrored as well, so the local offset must flip with it - which is exactly
   // what flipping the world offset along the world axis gives (S^-1 * (F R L)^T * F w = L * S^-1 * R^T w).
-  const modifiers = obj.modifiers.map((m): Modifier => {
-    if (m.type !== 'array') return m;
-    const flip = m.offsetSpace === 'world' ? axis : l;
-    return {
-      ...m,
-      offset: m.offset.map((v, i) => (i === flip ? -v + 0 : v)) as Vec3,
-      ...(m.pivot ? { pivot: m.pivot.map((v, i) => (i === l ? -v + 0 : v)) as Vec3 } : {}),
-      ...(m.rotation ? { rotation: m.rotation.map((v, i) => (i === l ? v : -v + 0)) as Vec3 } : {}),
-    };
-  });
+  const modifiers = obj.modifiers.map((m) => mirroredModifier(m, l, axis));
   return {
     transform: mirrorTransform(obj.transform, axis, pivot, l),
     mesh: flipAll({ ...obj.mesh, positions }),

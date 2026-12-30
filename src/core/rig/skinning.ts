@@ -113,5 +113,7 @@ export function skin(mesh: PolyMesh, transform: Transform, armatureObject: Pick<
     out[v * 3 + 1] = rest > 1e-12 ? ny + rest * y : ny;
     out[v * 3 + 2] = rest > 1e-12 ? nz + rest * z : nz;
   }
-  return { ...mesh, positions: out };
+  // Fixed normals (weighted normals modifier) belong to the rest pose: the bent mesh is shaded as the object says.
+  const { normals: _normals, ...bent } = mesh;
+  return { ...bent, positions: out };
 }

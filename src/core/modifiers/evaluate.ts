@@ -1,10 +1,22 @@
 import { instanceWorldTransform } from '../instances/model';
 import { mirrorBoneMap } from '../rig/mirrorNames';
 import { own } from '../state';
-import type { Bone, DocState, Modifier, PolyMesh, SceneObject, Transform } from '../types';
+import type { Bone, DocState, Modifier, PolyMesh, SceneObject, Texture, Transform } from '../types';
+import { shownNormals } from '../mesh/faceMaterials';
+import { shadingFields } from '../mesh/normals';
+import { mergeByDistance } from '../mesh/ops/merge';
+import { carried } from '../mesh/ops/types';
 import { array } from './array';
+import { bevelByAngle } from './bevel';
 import { boolean, initManifold, manifoldReady, relativeMatrix } from './boolean';
+import { curveArray } from './curve';
+import { deform, displace, lattice, moved } from './deform';
+import { heightImage } from './heightImage';
+import { hasTarget, type TargetModifier } from './kinds';
 import { mirror } from './mirror';
+import { booleanOpen } from './openBoolean';
+import { shrinkwrap } from './shrinkwrap';
+import { solidify } from './solidify';
 import { subdivide } from './subdivide';
 
 export interface Evaluated {
@@ -14,25 +26,25 @@ export interface Evaluated {
   errors: Readonly<Record<string, string>>;
 }
 
-/** What a boolean modifier operates with, or the reason why it cannot. */
+/** What a modifier with a target operates with, or the reason why it cannot. */
 type Target = { object: SceneObject; evaluated: Evaluated } | string;
 
-/** True if `fromId` depends on `toId` through enabled boolean modifiers. */
+/** True if `fromId` depends on `toId` through enabled modifiers with a target. */
 function dependsOn(state: DocState, fromId: string, toId: string, seen = new Set<string>()): boolean {
   if (fromId === toId) return true;
   if (seen.has(fromId)) return false;
   seen.add(fromId);
   return (own(state.objects, fromId)?.modifiers ?? []).some(
-    (m) => m.type === 'boolean' && m.enabled && m.targetId !== null && dependsOn(state, m.targetId, toId, seen),
+    (m) => hasTarget(m) && m.enabled && m.targetId !== null && dependsOn(state, m.targetId, toId, seen),
   );
 }
 
-function resolveTarget(state: DocState, object: SceneObject, targetId: string | null): Target {
+function resolveTarget(state: DocState, object: SceneObject, { type, targetId }: TargetModifier): Target {
   if (targetId === null) return 'No target object is set';
-  if (targetId === object.id) return 'An object cannot be its own boolean target';
+  if (targetId === object.id) return `An object cannot be its own ${type} target`;
   const target = own(state.objects, targetId);
   if (!target) return `The target object "${targetId}" does not exist`;
-  if (dependsOn(state, targetId, object.id)) return 'The boolean targets form a cycle (the target depends on this object)';
+  if (dependsOn(state, targetId, object.id)) return `The ${type} targets form a cycle (the target depends on this object)`;
   if (target.instances && !target.instances.items.some((i) => i.visible !== false)) return 'The target instance set has no visible instances';
   return { object: target, evaluated: evaluateObject(state, targetId) };
 }
@@ -80,15 +92,56 @@ function applyResolved(state: DocState, object: SceneObject, mesh: PolyMesh, mod
         if (!matrix) throw new Error('The object has a scale of zero');
         return matrix;
       });
-      return boolean(mesh, target!.evaluated.mesh, matrices, modifier.operation);
+      const other = target!.evaluated.mesh;
+      // Face materials say "the object's own" as null, which means another material on each side.
+      const cutter = other.faceMaterials ? { ...other, faceMaterials: other.faceMaterials.map((id) => id ?? target!.object.materialId) } : other;
+      return modifier.openMeshes === 'close' ? booleanOpen(mesh, cutter, matrices, modifier.operation) : boolean(mesh, cutter, matrices, modifier.operation);
     }
+    case 'bevel':
+      return bevelByAngle(mesh, modifier.width, modifier.segments, modifier.angle);
+    case 'solidify':
+      return solidify(mesh, modifier);
+    case 'deform':
+      return deform(mesh, modifier);
+    case 'shrinkwrap':
+      if (typeof target === 'string') throw new Error(target);
+      return shrinkwrap(mesh, object.transform, target!.evaluated.mesh, placements(target!.object), modifier);
+    case 'lattice':
+      return lattice(mesh, modifier);
+    case 'displace': {
+      if (modifier.pattern === 'noise') return displace(mesh, modifier, null);
+      const texture = modifier.textureId === null ? undefined : own(state.textures, modifier.textureId);
+      if (modifier.textureId !== null && !texture) throw new Error(`The texture "${modifier.textureId}" does not exist`);
+      return displace(mesh, modifier, texture ? heightImage(texture) : null);
+    }
+    case 'curve':
+      return curveArray(mesh, modifier);
+    case 'weld':
+      return modifier.mergeDistance > 0 ? carried(mesh, mergeByDistance(mesh, null, modifier.mergeDistance)) : mesh;
+    case 'weighted_normals':
+      mesh = moved(mesh, mesh.positions);
+      return { ...mesh, normals: shownNormals(mesh, { smooth: true, autoSmooth: modifier.angle, weightedNormals: true }, true) };
   }
+}
+
+/** The textures that enabled modifiers of the object read, as they are now: the result depends on them. */
+function readTextures(state: DocState, object: SceneObject): readonly (Texture | undefined)[] {
+  return object.modifiers.flatMap((m) => (m.enabled && m.type === 'displace' && m.pattern === 'texture' && m.textureId !== null ? [own(state.textures, m.textureId)] : []));
 }
 
 /** Applies one modifier of `object` to `mesh` (in the object's local space). Throws if it cannot be applied. */
 export function applyModifier(state: DocState, object: SceneObject, mesh: PolyMesh, modifier: Modifier): PolyMesh {
-  const target = modifier.type === 'boolean' ? resolveTarget(state, object, modifier.targetId) : null;
+  const target = hasTarget(modifier) ? resolveTarget(state, object, modifier) : null;
   return applyResolved(state, object, mesh, modifier, target);
+}
+
+/**
+ * The object with a modifier baked into it: its new mesh and, for weighted normals (which a stored mesh cannot hold),
+ * the shading that shows the same.
+ */
+export function bakedModifier(state: DocState, object: SceneObject, modifier: Modifier): Pick<SceneObject, 'mesh'> & Partial<SceneObject> {
+  if (modifier.type === 'weighted_normals') return { mesh: object.mesh, smooth: true, ...shadingFields({ autoSmooth: modifier.angle < 180 ? modifier.angle : undefined, weightedNormals: true }) };
+  return { mesh: applyModifier(state, object, object.mesh, modifier) };
 }
 
 interface CacheEntry {
@@ -97,8 +150,10 @@ interface CacheEntry {
   transform: Transform;
   /** Whether the WASM was loaded when this was computed. */
   ready: boolean;
-  /** One per enabled boolean modifier, in stack order. Empty: the result depends on mesh + modifiers only. */
+  /** One per enabled modifier with a target, in stack order. Empty: the result depends on mesh, modifiers and `textures` only. */
   targets: Target[];
+  /** The textures read (see `readTextures`). */
+  textures: readonly (Texture | undefined)[];
   /**
    * An enabled array modifier offsets in world space, so the result depends on the object's rotation and scale.
    * (Commands that change those rewrite the offset - worldOffsets.ts -, which gives a new modifier list anyway;
@@ -121,11 +176,12 @@ function isValid(entry: CacheEntry | undefined, state: DocState, object: SceneOb
   if (!entry || entry.mesh !== object.mesh) return false;
   if (entry.worldArray && !sameOrientation(entry.transform, object.transform)) return false;
   if (entry.bones !== mirrorBones(state, object)) return false;
+  if (entry.textures.length > 0 && readTextures(state, object).some((texture, i) => texture !== entry.textures[i])) return false;
   if (entry.targets.length === 0) return true;
   if (entry.objectId !== object.id || entry.transform !== object.transform || entry.ready !== manifoldReady()) return false;
   let i = 0;
   for (const m of object.modifiers) {
-    if (m.type === 'boolean' && m.enabled && !sameTarget(entry.targets[i++], resolveTarget(state, object, m.targetId))) return false;
+    if (hasTarget(m) && m.enabled && !sameTarget(entry.targets[i++], resolveTarget(state, object, m))) return false;
   }
   return true;
 }
@@ -156,7 +212,7 @@ export function evaluateObject(state: DocState, objectId: string): Evaluated {
       let mesh = object.mesh;
       for (const modifier of enabled) {
         let target: Target | null = null;
-        if (modifier.type === 'boolean') targets.push((target = resolveTarget(state, object, modifier.targetId)));
+        if (hasTarget(modifier)) targets.push((target = resolveTarget(state, object, modifier)));
         try {
           mesh = applyResolved(state, object, mesh, modifier, target);
         } catch (error) {
@@ -164,7 +220,7 @@ export function evaluateObject(state: DocState, objectId: string): Evaluated {
         }
       }
       const worldArray = enabled.some((m) => m.type === 'array' && m.offsetSpace === 'world');
-      entry = { objectId, mesh: object.mesh, transform: object.transform, ready, targets, worldArray, bones: mirrorBones(state, object), result: { mesh, errors } };
+      entry = { objectId, mesh: object.mesh, transform: object.transform, ready, targets, textures: readTextures(state, object), worldArray, bones: mirrorBones(state, object), result: { mesh, errors } };
       byModifiers.set(object.modifiers, entry);
     }
     byObject.set(object, entry);

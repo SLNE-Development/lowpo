@@ -55,6 +55,7 @@ export interface ObjectContent {
   seams?: readonly (readonly [number, number])[];
   sharp?: readonly (readonly [number, number])[];
   faceMaterials?: readonly (string | null)[];
+  selections?: Readonly<Record<string, readonly number[]>>;
   position: readonly number[];
   rotation: readonly number[];
   scale: readonly number[];
@@ -114,6 +115,10 @@ export function contentHash(c: ObjectContent): string {
     h.sep(12);
     for (const id of c.faceMaterials) h.str(id ?? '');
   }
+  for (const name of Object.keys(c.selections ?? {}).sort()) {
+    h.sep(13).str(name);
+    for (const f of c.selections![name]) h.int(f);
+  }
   return h.hex();
 }
 
@@ -131,6 +136,7 @@ export function objectHash(obj: SceneObject): string {
       seams: obj.mesh.seams,
       sharp: obj.mesh.sharp,
       faceMaterials: obj.mesh.faceMaterials,
+      selections: obj.mesh.selections,
       position: obj.transform.position,
       rotation: obj.transform.rotation,
       scale: obj.transform.scale,

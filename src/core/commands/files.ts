@@ -77,7 +77,7 @@ export const fileCommands = [
       name: z.string().min(1).optional().describe('File name without extension, used by obj to name its .mtl and image files, and by fbx for images next to the file.'),
       animations: z.boolean().default(true).describe('glb, gltf and fbx: write the keyframe animation (anim.*), one animation per clip. false = the static pose only. Other formats never contain it.'),
       clips: clipsParam,
-      preset: z.enum(exportPresets).optional().describe('unity: names LODs <name>_LOD0, _LOD1, … and collision meshes <name>_COL in the file (hidden ones are exported too), puts fbx textures next to the file and warns about what Unity shows differently. The document is not changed.'),
+      preset: z.enum(exportPresets).optional().describe('unity: names LODs <name>_LOD0, _LOD1, … and collision meshes <name>_COL in the file (hidden ones are exported too), puts fbx textures next to the file, writes fbx vertex colours linear (else sRGB, as Blender reads them) and warns about what Unity shows differently. The document is not changed.'),
       collision: z.enum(collisionStyles).optional().describe('With preset unity: how collision meshes are named, _COL (default) as a suffix or UCX_ as a prefix.'),
       textures: z.enum(['embed', 'files']).optional().describe('fbx: images inside the file (embed, default) or as files next to it (default with preset unity, returned as files).'),
       check: checkParam,

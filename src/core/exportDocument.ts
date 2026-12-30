@@ -65,6 +65,7 @@ export async function exportDocument(exporter: ExportService | null | undefined,
     animations,
     ...(clips ? { clips } : {}),
     ...(textures ? { textures } : {}),
+    ...(preset === 'unity' ? { vertexColors: 'linear' as const } : {}),
   });
   if (!unity) return { format, ...result };
   const warnings = [...unity.warnings, ...(result.warnings ?? [])];

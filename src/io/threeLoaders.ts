@@ -227,12 +227,12 @@ export async function readFbx(bytes: Uint8Array<ArrayBuffer>, name: string, hier
     const def = notes?.json.nodes[indexOf(node) ?? -1];
     return notedName(def) || def?.name || node.name;
   };
-  if (notes) {
-    // Lowpo writes vertex colours linear, the loader takes them for sRGB.
+  if (notes?.colorAlpha) warnings.push('The alpha of the vertex colours in the FBX file was not imported');
+  if (notes?.linearColors) {
+    // The loader takes all vertex colours for sRGB.
     const geometries = new Set<BufferGeometry>();
     root.traverse((node) => (node as Mesh).isMesh && geometries.add((node as Mesh).geometry));
     for (const { attributes } of geometries) if (attributes.color) attributes.color.array.set(Array.from(attributes.color.array, linearToSrgb));
-    if (notes.colorAlpha) warnings.push('The alpha of the vertex colours in the FBX file was not imported');
   }
   // The loader hands back a single top node as the root; then it is a child of `scene`, which is no node of the file.
   const tree = notes

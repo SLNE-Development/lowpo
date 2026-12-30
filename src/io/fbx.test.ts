@@ -195,16 +195,18 @@ describe('scenes in FBX files', () => {
     expect(names.sort().join('')).toBe('AAAAAAAAAABB');
   });
 
-  it('keep vertex colours, linear', async () => {
+  it.each([undefined, 'unity'])('keep vertex colours: sRGB, or linear for Unity (preset %s)', async (preset) => {
     await run('scene.add_primitive', { type: 'cube', name: 'Box' });
     const box = byName('Box');
     const color = (f: number, c: number) => [f / 8, c / 4, 0.25, 1];
     patch(box.id, { mesh: { ...box.mesh, colors: box.mesh.faces.map((face, f) => face.flatMap((_, c) => color(f, c))) } });
     const before = byName('Box').mesh;
-    const { base64 } = await write();
+    const { base64 } = await write({ preset });
     const geometry = decodeFbx(fromBase64(base64)).find((r) => r.name === 'Objects')!.children.find((r) => r.name === 'Geometry');
     const written = childOf(childOf(geometry, 'LayerElementColor'), 'Colors')!.props[0].value as Float64Array;
-    expect([...written]).toEqual(before.colors!.flat());
+    // Blue is 0.25 in linear light, 0.5371 in sRGB.
+    expect(written[2]).toBeCloseTo(preset ? 0.25 : 0.5371, 4);
+    expect(written[3]).toBe(1);
     expect((await run('export.file', { format: 'obj' })).warnings).toEqual([expect.stringContaining('Vertex colours were not written')]);
 
     app = createAppState();

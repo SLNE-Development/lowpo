@@ -27,7 +27,7 @@ function withShown(exported: DocState, source: DocState, ids: readonly string[])
 
 export function createExporter(ops: ImageOps = browserImageOps): ExportService {
   return {
-    async export(exported, { format, ids, name = 'model', source = exported, sourceIds = ids, animations = true, clips, textures }) {
+    async export(exported, { format, ids, name = 'model', source = exported, sourceIds = ids, animations = true, clips, textures, vertexColors }) {
       // The formats with nodes, skins and clips.
       const scene = isSceneFormat(format);
       const warnings: string[] = [];
@@ -50,7 +50,7 @@ export function createExporter(ops: ImageOps = browserImageOps): ExportService {
           case 'gltf':
             return { text: await writeGltf(state, items, ops, { source, ids: sourceIds, animations, clips, warnings }) };
           case 'fbx': {
-            const { bytes, files } = writeFbx(state, items, { source, ids: sourceIds, animations, clips, warnings, name, textures });
+            const { bytes, files } = writeFbx(state, items, { source, ids: sourceIds, animations, clips, warnings, name, textures, vertexColors });
             return { base64: toBase64(bytes), ...(files.length > 0 ? { files } : {}) };
           }
           case 'obj':

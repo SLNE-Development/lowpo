@@ -19,13 +19,15 @@ import { FBX_VERSION, encodeFbx, fbx, type FbxRecord, type FbxValue } from './fb
 import type { LowpoNode, NodePlan } from './gltfNodes';
 import { planExport, writeClips, type GltfOptions } from './gltfWrite';
 import { sanitizeFileName, uniqueFileName } from './names';
-import { bakeMesh, fallbackMaterial, hexToRgb, srgbToLinear, transformMatrix, type ExportItem } from './scene';
+import { bakeMesh, fallbackMaterial, hexToRgb, linearToSrgb, srgbToLinear, transformMatrix, type ExportItem } from './scene';
 
 export interface FbxOptions extends GltfOptions {
   /** File name without extension: the texture images are named after it. */
   name?: string;
   /** `embed` (default): the images are in the file. `files`: next to it, returned as `files`. */
   textures?: 'embed' | 'files';
+  /** Blender and three take vertex colours for sRGB (default), Unity hands the numbers to shaders as linear light. */
+  vertexColors?: 'srgb' | 'linear';
 }
 
 export interface FbxFile {
@@ -89,7 +91,7 @@ interface Joined {
   normals: number[];
   uvs: number[] | null;
   uvIndex: number[];
-  /** Vertex colours, linear r, g, b, a per corner. */
+  /** Vertex colours, r, g, b, a per corner. */
   colors: number[] | null;
   /** Material slot per polygon. */
   slots: number[];
@@ -111,7 +113,7 @@ function cornerNormalsOf(item: ExportItem, mesh: PolyMesh): number[][] {
  * The items of one object (one per material) as one mesh. Vertices of different items at the same place with the same
  * weights become one, so a mesh that was cut apart by its materials is whole again; within an item nothing is merged.
  */
-function joinParts(parts: readonly ExportItem[], slots: readonly number[], bake: Matrix4 | null): Joined {
+function joinParts(parts: readonly ExportItem[], slots: readonly number[], bake: Matrix4 | null, linearColors: boolean): Joined {
   const out: Joined = { positions: [], faces: [], normals: [], uvs: parts.some((part) => part.mesh.uvs) ? [] : null, uvIndex: [], colors: parts.some((part) => part.mesh.colors) ? [] : null, slots: [], joints: [], weights: [] };
   const byPlace = new Map<string, number[]>();
   const uvOf = new Map<string, number>();
@@ -145,7 +147,7 @@ function joinParts(parts: readonly ExportItem[], slots: readonly number[], bake:
       out.faces.push(face.map((v) => remap[v]));
       out.slots.push(slots[p]);
       for (const n of normals[f]) out.normals.push(n);
-      if (out.colors) for (const value of mesh.colors?.[f] ?? face.flatMap(() => [1, 1, 1, 1])) out.colors.push(value);
+      if (out.colors) for (const [i, value] of (mesh.colors?.[f] ?? face.flatMap(() => [1, 1, 1, 1])).entries()) out.colors.push(linearColors || i % 4 === 3 ? value : tidy(linearToSrgb(value)));
       if (!out.uvs) return;
       for (let c = 0; c < face.length; c++) {
         const [u, v] = mesh.uvs ? [mesh.uvs[f][c * 2], mesh.uvs[f][c * 2 + 1]] : [0, 0];
@@ -466,7 +468,7 @@ export function writeFbx(state: DocState, items: readonly ExportItem[], options:
       if (!rig) geometries.set(key, geometry);
       // A skinned mesh is written where it is in the world at rest; its node has no transform.
       const frame = armature ? transformMatrix(armature.transform) : null;
-      const joined = joinParts(parts, slots, frame);
+      const joined = joinParts(parts, slots, frame, options.vertexColors === 'linear');
       scene.add(geometryRecord(geometry, name, joined));
       if (rig && armature && frame) {
         const skinId = scene.id();
@@ -530,7 +532,7 @@ export function writeFbx(state: DocState, items: readonly ExportItem[], options:
   const webp = [...videos.keys()].filter((id) => state.textures[id].mimeType === 'image/webp').map((id) => `"${state.textures[id].name}"`);
   if (webp.length > 0) warnings.push(`Many applications that read FBX, Unity among them, cannot read WebP images: ${webp.slice(0, 5).join(', ')}.`);
 
-  return { bytes: encodeFbx(fileRecords(scene, fps, takes, { hierarchy: plan.hierarchy })), files };
+  return { bytes: encodeFbx(fileRecords(scene, fps, takes, { hierarchy: plan.hierarchy, ...(options.vertexColors === 'linear' ? { linearColors: true } : {}) })), files };
 }
 
 interface Take {
@@ -600,7 +602,7 @@ function writeAnimations(scene: Scene, plan: NodePlan, nodes: readonly PlanNode[
 }
 
 /** The records around the objects. Nothing in them depends on the time of the export: the same scene gives the same bytes. */
-function fileRecords(scene: Scene, fps: number, takes: readonly Take[], note: { hierarchy: boolean }): FbxRecord[] {
+function fileRecords(scene: Scene, fps: number, takes: readonly Take[], note: { hierarchy: boolean; linearColors?: boolean }): FbxRecord[] {
   const text = (key: string, value: string) => property(key, 'KString', '', '', value);
   const whole = (key: string, value: number) => property(key, 'int', 'Integer', '', fbx.int(value));
   const mode = TIME_MODES[fps] ?? 14;

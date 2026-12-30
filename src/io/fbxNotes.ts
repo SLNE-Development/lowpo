@@ -18,6 +18,8 @@ export interface FbxNotes {
   clips: number;
   /** Some vertex colour is not opaque; three's loader reads r, g and b only. */
   colorAlpha: boolean;
+  /** The vertex colours are linear, not sRGB. */
+  linearColors: boolean;
 }
 
 const stringOf = (value: FbxValue | undefined): string => (value?.type === 'S' ? value.value : '');
@@ -73,5 +75,5 @@ export function readFbxNotes(bytes: Uint8Array): FbxNotes | null {
     }
   }
   const json: Json = { asset: { extras: { lowpo: { hierarchy: file?.hierarchy === true } } }, nodes, ...(joints.length > 0 ? { skins: [{ joints }] } : {}) };
-  return { json, nodeOf, materials, images, bones: joints.length, clips, colorAlpha };
+  return { json, nodeOf, materials, images, bones: joints.length, clips, colorAlpha, linearColors: file?.linearColors === true };
 }

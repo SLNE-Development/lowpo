@@ -1102,10 +1102,11 @@ export interface ExportService {
    * of `clips` (ids or names, core/clips.ts; default all). Hidden objects that a key shows are written too: for that the exporter
    * resolves `source` again, so `state` must be exactly `flattenAssets(source)` (or `source` itself) whenever `source` is given.
    * FBX files are the same in all of this. `textures` (FBX): images inside the file (`embed`, the default) or next to it (`files`).
+   * `vertexColors` (FBX): `srgb` (default) as Blender and most readers take them, or `linear` for Unity, which hands them to shaders as they are.
    */
   export(
     state: DocState,
-    opts: { format: ExportFormat; ids?: readonly string[]; name?: string; source?: DocState; sourceIds?: readonly string[]; animations?: boolean; clips?: readonly string[]; textures?: 'embed' | 'files' },
+    opts: { format: ExportFormat; ids?: readonly string[]; name?: string; source?: DocState; sourceIds?: readonly string[]; animations?: boolean; clips?: readonly string[]; textures?: 'embed' | 'files'; vertexColors?: 'srgb' | 'linear' },
   ): Promise<ExportResult>;
 }
 

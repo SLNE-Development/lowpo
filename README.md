@@ -8,14 +8,21 @@ such as Claude can drive the editor while you watch every change happen live.
 
 - **Polygon modeling**: primitives, text and tubes; extrude, inset, bevel, loop cut, subdivide, merge, fill, booleans,
   mirror; vertex, edge and face selection with loops, rings and grow/shrink; non-destructive modifiers
-- **UV editing**: unwrap, pack, transform
-- **Materials**: PBR materials, importable from other projects
-- **Texture painting**: paint layers with blending, fill, merge and flatten; normal map from height
-- **Baking**: normal and ambient occlusion maps
-- **Animation**: keyframes, motion presets, path following, camera orbits and a timeline with playback
+- **Shapes and building blocks**: sweeps, lathes, lofts, extrusions (also from SVG), curves, walls with openings, roofs,
+  stairs, wheels, rocks and trees, and your own generators as files
+- **Model check and repair**: finds z-fighting, hidden, flipped, open and thin geometry in thousands of files, draws a
+  picture per finding and repairs what it safely can
+- **UV editing**: unwrap, pack, transform, texture scale in metres, decals, trim sheets
+- **Materials**: PBR materials per object or per face, a shared library for all models of a project
+- **Texture painting**: paint layers with blending, fill, merge and flatten; normal map from height; tileable patterns
+- **Baking**: normal and ambient occlusion maps, atlases, palettes, wear and dirt, vertex colours
+- **Animation**: keyframes, motion presets, path following, camera orbits and a timeline with playback; skeletons with
+  inverse kinematics, retargeting, clothing checks and simple physics
+- **Levels of detail and collision shapes** for games
 - **Path-traced rendering** for presentation-quality images
-- **Import and export**: glTF/GLB, OBJ, STL, PLY, FBX (import), USDZ (export), and native `.lowpo` projects
-- **MCP server for AI agents**: 150+ tools covering every editor action, batch execution from JSON files, off-screen
+- **Import and export**: glTF/GLB, OBJ, STL, PLY, FBX (with a Unity preset), USDZ (export), and native `.lowpo` projects
+- **Command line** next to the open editor: check, fix, export, render, lod and run over whole folders
+- **MCP server for AI agents**: 450+ tools covering every editor action, batch execution from JSON files, off-screen
   screenshots, and per-document targeting, so an agent can work in a background tab
 
 ## Install

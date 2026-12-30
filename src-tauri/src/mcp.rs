@@ -60,7 +60,15 @@ sees, refuse a document in the background (view_screenshot has its own shading o
 When several agents work at the same time, pass your own name as \"agent\" on every call (batch hands it on to its \
 commands): file_lock keeps the files you work on from being written by others, history_undo_agent takes back only \
 your own steps. A save is refused when the file changed on disk since you read it. \
-Many files at once: files_run, files_export, files_search. \
+Many files at once, without opening tabs: model_check (z-fighting, hidden, flipped, open geometry; JSON report), \
+image_findings (a picture per finding), model_fix (dry run first), files_run, files_export, files_search, \
+lod_generate, collider_generate, image_contact_sheet. \
+Editing without edit mode: mesh_edit picks faces and edges by feature (material, angle, size, place) and runs several \
+steps in one call; mesh_assign_material gives single faces a material; scene_join and scene_separate. \
+Shapes: scene_add_sweep, scene_add_lathe, scene_add_loft, scene_add_extrusion, curve_add, build_* (walls with \
+openings, roofs, doors, stairs, wheels), nature_*. Placing and measuring: scene_snap, scene_align, scene_drop, \
+measure_*, anchor_*. Texture scale in metres: uv_project_world. Back faces are invisible in games: look at a model \
+with view_screenshot { culling: \"red\" }. \
 Files (absolute paths): file_save / file_open for .lowpo project files; file_export writes .glb, .gltf, .obj \
 (+ .mtl and textures), .fbx (preset \"unity\" for Unity), .stl, .ply or .usdz; file_import reads .glb, .gltf, .obj, .stl, .ply or .fbx models and \
 .png / .jpg / .webp images as textures; scene_place_model puts a model file (also a .lowpo project) into the \

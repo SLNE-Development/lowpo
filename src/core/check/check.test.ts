@@ -11,6 +11,8 @@ import { fixDocument, fixRules, type FixOptions, type FixRule } from './fix';
 import { defaultLimits, limitsSchema, modelRules, type CheckLimits, type ModelRule } from './options';
 import { intersectPolygons, polygonArea, subtractPolygon } from './polygon';
 import { checkDocument } from './run';
+import { buildScene } from './scene';
+import { cameraFor, Visibility } from './visibility';
 
 beforeAll(() => initModifiers());
 
@@ -156,6 +158,17 @@ describe('the other rules', () => {
     expect(check(state)).toEqual(check(state));
     expect(limitsSchema.safeParse({ gap: 1 }).success).toBe(false);
   });
+});
+
+it('has a camera for parts whose faces have no area', () => {
+  // Their normal is zero: there is no direction to look from.
+  const none = [0, 0, 0];
+  const view = new Visibility(buildScene([{ name: 'm', state: scene(boxObject('Box', [1, 1, 1], [0, 0, 0])) }])).view(0, 3, 0, none, 3e-4);
+  for (const v of [view, { ...view, open: 0 }]) {
+    const { position, target } = cameraFor([0, 3, 0], 1, v, none);
+    expect(position.every(Number.isFinite)).toBe(true);
+    expect(Math.hypot(position[0] - target[0], position[1] - target[1], position[2] - target[2])).toBeGreaterThan(1);
+  }
 });
 
 describe('exceptions', () => {

@@ -128,7 +128,7 @@ describe('lod.generate', () => {
     const b = await addMesh('Knopf', { ...knobs });
     await addMesh('Kopf', at(sphere(), [0, 2, 0]));
     await run('group.create', { ids: ['Rumpf', 'Knopf', 'Kopf'], name: 'Figur' });
-    const result = await run('lod.generate', { ids: ['Rumpf', 'Knopf', 'Kopf'], levels: [{ ratio: 0.1 }, { ratio: 0.1, minPart: 0 }] });
+    const result = await run('lod.generate', { ids: ['Rumpf', 'Knopf', 'Kopf'], levels: [{ ratio: 0.02 }, { ratio: 0.1, minPart: 0 }] });
     expect(result.levels[0]).toMatchObject({ name: 'Figur_LOD1', droppedParts: 2, droppedObjects: ['Knopf'] });
     expect(result.levels[1].droppedParts).toBe(0);
     const group = Object.values(state().groups).find((g) => g.name === 'Figur_LOD1')!;

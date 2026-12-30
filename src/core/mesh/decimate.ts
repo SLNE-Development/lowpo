@@ -7,7 +7,7 @@ import type { Edge, PolyMesh } from '../types';
 import { carry, copiedSources, type MeshSources, type VertexSource } from './attributes';
 import { colorsDiffer, patchedColors } from './colorPatches';
 import { pickFaces } from './faceMaterials';
-import { deviation, meshTriangles, surfaceArea } from './nearest';
+import { deviation, meshTriangles, NearestSurface, triangleDistance2 } from './nearest';
 
 const BOUNDARY = 1;
 const MATERIAL = 2;
@@ -58,7 +58,7 @@ export function decimate(mesh: PolyMesh, options: DecimateOptions): Decimated {
   if (before <= target || before === 0) return { mesh, before, triangles: before, reached: true };
   const separate = untangle(mesh);
   const attempt = (goal: number): Decimated => {
-    const result = collapse(separate, goal, options.force === true) ?? mesh;
+    const result = collapse(separate, [{ triangles: goal, error: Infinity }], options.force === true)[0].mesh ?? mesh;
     const triangles = triangleCount(result);
     return { mesh: result, before, triangles, reached: target === 0 || triangles <= target };
   };
@@ -147,7 +147,7 @@ export function looseParts(mesh: PolyMesh): number[][] {
  * Bodies that share an edge get vertices of their own there, so that each can be simplified like a closed body. Where three
  * faces meet in an edge (a fin on a surface) nothing changes. The same mesh when there is nothing to take apart.
  */
-function untangle(mesh: PolyMesh): PolyMesh {
+export function untangle(mesh: PolyMesh): PolyMesh {
   const count = mesh.positions.length / 3;
   const edges = facesAtEdges(mesh, (v) => v);
   const tangled = new Map<number, number[][]>();
@@ -287,55 +287,60 @@ class EdgeHeap {
   }
 }
 
-/**
- * Shares `wanted` triangles out between meshes in the same units, so that all of them get about the same error: a smooth body
- * gives up more triangles than a detailed one. Returns the number for each mesh.
- */
-export function shareTriangles(meshes: readonly PolyMesh[], wanted: number, force: boolean): number[] {
-  const least = 4;
-  const logs = meshes.map((mesh) => {
-    const log: number[] = [];
-    collapse(untangle(mesh), least, force, log);
-    return log;
-  });
-  const counts = meshes.map(triangleCount);
-  // Half of the triangles go out by surface and count, or one intricate mesh would eat up the plain ones.
-  const areas = meshes.map(surfaceArea);
-  const [allCounts, allAreas] = [counts, areas].map((list) => list.reduce((a, b) => a + b, 0));
-  const floors = counts.map((n, i) => Math.min(n, Math.floor((wanted / 4) * (n / Math.max(1, allCounts) + (allAreas > 0 ? areas[i] / allAreas : 0)))));
-  const at = (limit: number) =>
-    logs.map((log, i) => {
-      // The costs only grow, so the last collapse within the limit is found by halving.
-      let lo = 0;
-      let hi = log.length / 2;
-      while (lo < hi) {
-        const middle = (lo + hi) >> 1;
-        if (log[middle * 2 + 1] <= limit) lo = middle + 1;
-        else hi = middle;
-      }
-      return Math.max(lo === 0 ? counts[i] : log[lo * 2 - 2], floors[i]);
-    });
-  const sum = (list: number[]) => list.reduce((a, b) => a + b, 0);
-  const costs = Float64Array.from(logs.flatMap((log) => log.filter((_, i) => i % 2 === 1))).sort();
-  let lo = 0;
-  let hi = costs.length;
-  while (lo < hi) {
-    const middle = (lo + hi) >> 1;
-    if (sum(at(costs[middle])) <= wanted) hi = middle;
-    else lo = middle + 1;
-  }
-  return lo === costs.length ? at(Infinity) : at(costs[lo]);
+/** When a result is taken: at this many triangles or, with a guard, before the surface moves further than `error`. */
+export interface Goal {
+  triangles: number;
+  error: number;
+}
+
+export interface Snapshot {
+  /** Null when nothing was collapsed or left out. */
+  mesh: PolyMesh | null;
+  triangles: number;
+  /** Per face of the original: 1 = it is in the result as it was. */
+  intact: Uint8Array;
+  /** What `Guard.leave` had taken away. */
+  gone: number[];
 }
 
 /**
- * Collapses edges until `target` triangles are left or none is allowed any more; null when nothing could be collapsed.
- * `log`: gets the number of triangles left and the largest error so far after every collapse.
+ * Keeps the shape whatever the goal: points of the original surface may never be further from the new one than an allowance
+ * that starts small and only grows when nothing is left to do within it. So all parts of a mesh lose detail evenly.
  */
-function collapse(mesh: PolyMesh, target: number, force: boolean, log?: number[]): PolyMesh | null {
+export interface Guard {
+  /** Length the allowances are derived from (diagonal of the model). */
+  size: number;
+  /** Per vertex the distance to a neighbouring object: surfaces that lie on each other are held tighter. */
+  gap?: Float32Array;
+  /** Vertices that are one while edges are collapsed (each names its representative), so that no crack opens between them. */
+  weld?: Int32Array;
+  /** Faces to leave out as a whole at an allowance, called with growing ones. */
+  leave?: (allowance: number) => { faces: number[]; gone: number[] };
+}
+
+/** The first allowance, its growth, and the last one: rather too many triangles than a shape that cannot be recognised. */
+const FIRST_ALLOWANCE = 1e-4;
+const GROWTH = 2.3;
+export const LAST_ALLOWANCE = 0.015;
+/** Most points of the surface that are watched. */
+const WATCHED = 130_000;
+/** Distance between points inside large triangles, as a share of the size. */
+const SPACING = 0.015;
+
+/** Several levels out of one run: the goals in any order, the results in the same one. */
+export function decimateSteps(mesh: PolyMesh, goals: readonly Goal[], force: boolean, guard: Guard): Snapshot[] {
+  return collapse(mesh, goals, force, guard);
+}
+
+/** Collapses edges until every goal is reached or no collapse is allowed any more. */
+function collapse(mesh: PolyMesh, goals: readonly Goal[], force: boolean, guard?: Guard): Snapshot[] {
   const count = mesh.positions.length / 3;
   const { triangles: corners, faceOf } = meshTriangles(mesh);
-  const triangles = Int32Array.from(corners);
+  const weld = guard?.weld;
+  const triangles = Int32Array.from(corners, weld ? (v) => weld[v] : undefined);
   const total = triangles.length / 3;
+  /** Which corner of its face corner k of triangle t is. */
+  const slot = (t: number, k: number) => mesh.faces[faceOf[t]].indexOf(corners[t * 3 + k]);
   const alive = new Uint8Array(total).fill(1);
   /** Triangles that are no longer what the mesh had. */
   const touched = new Uint8Array(total);
@@ -360,10 +365,9 @@ function collapse(mesh: PolyMesh, target: number, force: boolean, log?: number[]
     around[b].push(t);
     around[c].push(t);
     if (uvs) {
-      const face = mesh.faces[faceOf[t]];
       const uv = mesh.uvs![faceOf[t]];
       for (let k = 0; k < 3; k++) {
-        const at = face.indexOf(triangles[t * 3 + k]);
+        const at = slot(t, k);
         uvs[t * 6 + k * 2] = uv[at * 2];
         uvs[t * 6 + k * 2 + 1] = uv[at * 2 + 1];
       }
@@ -395,7 +399,11 @@ function collapse(mesh: PolyMesh, target: number, force: boolean, log?: number[]
         // More than two faces, or two that run the same way.
         if (n > 2 || triangles[other] === a) flags |= LOCKED;
         if (mesh.faceMaterials && (mesh.faceMaterials[faceOf[t]] ?? null) !== (mesh.faceMaterials[faceOf[o]] ?? null)) flags |= MATERIAL;
-        if (mesh.colors && faceOf[t] !== faceOf[o] && [a, b].some((v) => colorsDiffer(mesh.colors!, faceOf[t], mesh.faces[faceOf[t]].indexOf(v), faceOf[o], mesh.faces[faceOf[o]].indexOf(v)))) flags |= COLOR;
+        if (mesh.colors && faceOf[t] !== faceOf[o]) {
+          const same = triangles[other] === a;
+          const [ka, kb] = [other % 3, ((other % 3) + 1) % 3];
+          if (colorsDiffer(mesh.colors, faceOf[t], slot(t, k), faceOf[o], slot(o, same ? ka : kb)) || colorsDiffer(mesh.colors, faceOf[t], slot(t, (k + 1) % 3), faceOf[o], slot(o, same ? kb : ka))) flags |= COLOR;
+        }
         if (uvs) {
           const i = t * 6 + k * 2;
           const j = t * 6 + ((k + 1) % 3) * 2;
@@ -409,7 +417,10 @@ function collapse(mesh: PolyMesh, target: number, force: boolean, log?: number[]
     }
     for (const [e, n] of used) if (n === 1) lines.set(e, (lines.get(e) ?? 0) | BOUNDARY);
     for (const [list, flag] of [[mesh.seams, SEAM], [mesh.sharp, SHARP]] as const) {
-      for (const [a, b] of list ?? []) if (used.has(key(a, b))) lines.set(key(a, b), (lines.get(key(a, b)) ?? 0) | flag);
+      for (const [v, w] of list ?? []) {
+        const e = weld ? key(weld[v], weld[w]) : key(v, w);
+        if (used.has(e)) lines.set(e, (lines.get(e) ?? 0) | flag);
+      }
     }
   }
   /** 0 = inside a surface, 1 = on a line, 2 = where lines end, meet or change. */
@@ -675,6 +686,132 @@ function collapse(mesh: PolyMesh, target: number, force: boolean, log?: number[]
   };
   const cornerOf = (t: number, v: number) => (triangles[t * 3] === v ? 0 : triangles[t * 3 + 1] === v ? 1 : 2);
 
+  // ---- Watched points of the original surface, each in the list of the triangle that stands for it now ----
+  let allowance = Infinity;
+  const watched = guard ? watchedPoints(triangles, alive, P, weld, guard.gap, guard.size * SPACING) : null;
+  const original = guard ? new NearestSurface(P.slice(), triangles.slice()) : null;
+  /** Per triangle its material as a number: a surface can only be stood for by one with the same. */
+  const tag = new Int32Array(guard ? total : 0);
+  if (guard && mesh.faceMaterials) {
+    const tags = new Map<string | null, number>();
+    for (let t = 0; t < total; t++) {
+      const m = mesh.faceMaterials[faceOf[t]] ?? null;
+      if (!tags.has(m)) tags.set(m, tags.size);
+      tag[t] = tags.get(m)!;
+    }
+  }
+  let ring = new Float64Array(9 * 64);
+  let ringOf: number[] = [];
+  const points: number[] = [];
+  const tagsOf: number[] = [];
+  const standIn: number[] = [];
+  /** Whether a triangle of the ring lies on the original surface, so that nothing spans a gap or fills a corner. */
+  const onOriginal = (r: number): boolean => {
+    const o = r * 9;
+    const like = tag[ringOf[r]];
+    const same = (t: number) => tag[t] === like;
+    let longest = 0;
+    for (let k = 0; k < 3; k++) {
+      const [i, j] = [o + k * 3, o + ((k + 1) % 3) * 3];
+      longest = Math.max(longest, (ring[i] - ring[j]) ** 2 + (ring[i + 1] - ring[j + 1]) ** 2 + (ring[i + 2] - ring[j + 2]) ** 2);
+    }
+    if (longest < allowance * allowance) return true;
+    const near = (a: number, b: number, c: number) =>
+      original!.within(ring[o] * a + ring[o + 3] * b + ring[o + 6] * c, ring[o + 1] * a + ring[o + 4] * b + ring[o + 7] * c, ring[o + 2] * a + ring[o + 5] * b + ring[o + 8] * c, allowance, same);
+    if (!near(1 / 3, 1 / 3, 1 / 3)) return false;
+    // Closer points on long triangles: a slot may be narrower than half their length.
+    const n = Math.min(10, Math.max(2, Math.ceil(Math.sqrt(longest) / Math.max(allowance * 3,guard!.size * SPACING))));
+    for (let i = 0; i <= n; i++) {
+      for (let j = 0; i + j <= n; j++) if (i !== n && j !== n && i + j !== 0 && !near(i / n, j / n, (n - i - j) / n)) return false;
+    }
+    return true;
+  };
+  /** The triangles that would lie on each other when b becomes a: back to back both go, else one. */
+  const foldedBy = (a: number, b: number, shared: readonly number[]): Set<number> => {
+    const folded = new Set<number>();
+    const known = new Map<number, number>();
+    for (const v of [a, b]) {
+      for (const s of around[v]) {
+        if (shared.includes(s)) continue;
+        const at = cornerOf(s, v);
+        const [x, y] = [triangles[s * 3 + ((at + 1) % 3)], triangles[s * 3 + ((at + 2) % 3)]];
+        const back = known.get(y * count + x);
+        if (back !== undefined) {
+          folded.add(back).add(s);
+          known.delete(y * count + x);
+        } else if (known.has(x * count + y)) folded.add(s);
+        else known.set(x * count + y, s);
+      }
+    }
+    return folded;
+  };
+  /** Whether every watched point around a and b stays within the allowance when both go to the new place. */
+  const covers = (a: number, b: number, shared: readonly number[]): boolean => {
+    const { head, next, at, gap } = watched!;
+    points.length = tagsOf.length = standIn.length = 0;
+    const collect = (s: number) => {
+      for (let i = head[s]; i !== -1; i = next[i]) {
+        points.push(i);
+        tagsOf.push(tag[s]);
+      }
+    };
+    // The triangles that go away hold the points most in danger.
+    shared.forEach(collect);
+    ringOf = [];
+    const folded = forced ? foldedBy(a, b, shared) : null;
+    for (const v of [a, b]) {
+      for (const s of around[v]) {
+        if (shared.includes(s)) continue;
+        collect(s);
+        if (folded?.has(s)) continue;
+        const o = ringOf.push(s) * 9 - 9;
+        if (o + 9 > ring.length) {
+          const wider = new Float64Array(ring.length * 2);
+          wider.set(ring);
+          ring = wider;
+        }
+        for (let k = 0; k < 3; k++) {
+          const w = triangles[s * 3 + k];
+          ring[o + k * 3] = w === v ? px : P[w * 3];
+          ring[o + k * 3 + 1] = w === v ? py : P[w * 3 + 1];
+          ring[o + k * 3 + 2] = w === v ? pz : P[w * 3 + 2];
+        }
+      }
+    }
+    if (ringOf.length === 0) return false;
+    for (let n = 0; n < points.length; n++) {
+      const i = points[n];
+      const g = gap ? gap[i] : Infinity;
+      const limit = (g < 2 * allowance ? Math.max(g / 2, allowance * 0.4) : allowance) ** 2;
+      let best = Infinity;
+      let nearest = 0;
+      for (let r = 0; r < ringOf.length; r++) {
+        if (tag[ringOf[r]] !== tagsOf[n]) continue;
+        const d = triangleDistance2(ring, r * 9, r * 9 + 3, r * 9 + 6, at[i * 3], at[i * 3 + 1], at[i * 3 + 2]);
+        if (d < best) {
+          best = d;
+          nearest = r;
+        }
+      }
+      if (best > limit) return false;
+      standIn.push(ringOf[nearest]);
+    }
+    if (!original!.within(px, py, pz, allowance)) return false;
+    for (let r = 0; r < ringOf.length; r++) if (!onOriginal(r)) return false;
+    return true;
+  };
+  /** Hands the points of the last `covers` over to their new triangles. */
+  const handOver = (shared: readonly number[]) => {
+    const { head, next } = watched!;
+    for (const s of shared) head[s] = -1;
+    for (const s of ringOf) head[s] = -1;
+    points.forEach((i, n) => {
+      const s = standIn[n];
+      next[i] = head[s];
+      head[s] = i;
+    });
+  };
+
   const tryCollapse = (first: number, second: number): boolean => {
     // The vertex that stays where it is keeps its number.
     const [a, b, t] = share === 1 ? [second, first, 0] : [first, second, share];
@@ -710,6 +847,7 @@ function collapse(mesh: PolyMesh, target: number, force: boolean, log?: number[]
     }
     if (t !== 0) for (const s of around[a]) if (!shared.includes(s) && flips(s, a)) return false;
     for (const s of around[b]) if (!shared.includes(s) && flips(s, b)) return false;
+    if (watched && !covers(a, b, shared)) return false;
 
     if (uvs) {
       // Old corner UVs of a and b, and what the new vertex has on their side of the edge.
@@ -760,6 +898,7 @@ function collapse(mesh: PolyMesh, target: number, force: boolean, log?: number[]
         }
       }
     }
+    const folded = forced ? foldedBy(a, b, shared) : [];
     const remove = (s: number) => {
       alive[s] = 0;
       left--;
@@ -776,21 +915,8 @@ function collapse(mesh: PolyMesh, target: number, force: boolean, log?: number[]
       around[a].push(s);
     }
     around[b] = [];
-    if (forced) {
-      // Triangles that now lie on each other: back to back both go, else one.
-      const known = new Map<string, number>();
-      for (const s of [...around[a]]) {
-        const at = cornerOf(s, a);
-        const [x, y] = [triangles[s * 3 + ((at + 1) % 3)], triangles[s * 3 + ((at + 2) % 3)]];
-        const back = known.get(`${y},${x}`);
-        if (back !== undefined) {
-          remove(back);
-          remove(s);
-          known.delete(`${y},${x}`);
-        } else if (known.has(`${x},${y}`)) remove(s);
-        else known.set(`${x},${y}`, s);
-      }
-    }
+    folded.forEach(remove);
+    if (watched) handOver(shared);
     stamp[a]++;
     stamp[b]++;
     if (onLine) {
@@ -802,13 +928,26 @@ function collapse(mesh: PolyMesh, target: number, force: boolean, log?: number[]
   };
 
   const start = left;
-  let worst = 0;
+  const gone: number[] = [];
+  const results = new Array<Snapshot | undefined>(goals.length).fill(undefined);
+  /** The largest count a goal still waits for. */
+  let target = 0;
+  const take = (reached: (goal: Goal) => boolean) => {
+    const due = goals.flatMap((goal, i) => (!results[i] && reached(goal) ? [i] : []));
+    if (due.length > 0) {
+      const now = left === start ? { mesh: null, intact: new Uint8Array(mesh.faces.length).fill(1) } : build();
+      for (const i of due) results[i] = { ...now, triangles: left, gone: [...gone] };
+    }
+    target = Math.max(-1, ...goals.filter((_, i) => !results[i]).map((goal) => goal.triangles));
+    return target === -1;
+  };
+  const takeCounted = () => take((goal) => left <= goal.triangles);
+  /** Collapses the cheapest edges until none is left; true when all goals are reached. */
   const entry: [number, number, number, number, number] = [0, 0, 0, 0, 0];
-  while (left > target) {
-    const round = left;
+  const drain = (): boolean => {
     heap.size = 0;
     for (let v = 0; v < count; v++) if (around[v].length > 0) pushAround(v, true);
-    while (heap.size > 0 && left > target) {
+    while (heap.size > 0) {
       heap.pop(entry);
       const [cost, a, b, sa, sb] = entry;
       if (stamp[a] !== sa || stamp[b] !== sb) continue;
@@ -818,66 +957,199 @@ function collapse(mesh: PolyMesh, target: number, force: boolean, log?: number[]
         heap.push(now, a, b, sa, sb);
         continue;
       }
-      if (tryCollapse(a, b) && log) log.push(left, (worst = Math.max(worst, forced ? now * 4 : now)));
+      if (tryCollapse(a, b) && left <= target && takeCounted()) return true;
     }
-    if (left > round * 0.995) {
-      if (forced || (relaxed && !force)) break;
-      if (relaxed) {
-        forced = true;
-        bodies = groups(count);
-        bodyLeft = new Int32Array(count);
-        for (let t = 0; t < total; t++) if (alive[t]) for (const k of [1, 2]) bodies.join(triangles[t * 3], triangles[t * 3 + k]);
-        for (let t = 0; t < total; t++) if (alive[t]) bodyLeft[bodies.root(triangles[t * 3])]++;
-      }
-      relaxed = true;
-    }
-  }
-  if (left === start || log) return null;
+    return false;
+  };
+  const startForcing = () => {
+    forced = true;
+    bodies = groups(count);
+    bodyLeft = new Int32Array(count);
+    for (let t = 0; t < total; t++) if (alive[t]) for (const k of [1, 2]) bodies.join(triangles[t * 3], triangles[t * 3 + k]);
+    for (let t = 0; t < total; t++) if (alive[t]) bodyLeft[bodies.root(triangles[t * 3])]++;
+  };
 
-  // ---- The new mesh ----
-  const intact = new Uint8Array(mesh.faces.length).fill(1);
-  for (let t = 0; t < total; t++) if (touched[t] || !alive[t]) intact[faceOf[t]] = 0;
-  const number = new Int32Array(count).fill(-1);
-  const faces: number[][] = [];
-  const origin: number[] = [];
-  const newUvs: number[][] = [];
+  /** Takes whole faces away. */
+  const leaveOut = (list: readonly number[]) => {
+    const faces = new Set(list);
+    const near = new Set<number>();
+    for (let t = 0; t < total; t++) {
+      if (!alive[t] || !faces.has(faceOf[t])) continue;
+      alive[t] = 0;
+      left--;
+      for (let k = 0; k < 3; k++) {
+        const v = triangles[t * 3 + k];
+        const at = around[v].indexOf(t);
+        if (at !== -1) around[v].splice(at, 1);
+        near.add(v);
+      }
+    }
+    for (const v of near) if (around[v].length > 0 && kind[v] > 0) classify(v);
+  };
+
+  const run = () => {
+    if (takeCounted()) return;
+    if (!guard) {
+      for (;;) {
+        const round = left;
+        if (drain()) return;
+        if (left <= round * 0.995) continue;
+        if (forced || (relaxed && !force)) return;
+        if (relaxed) startForcing();
+        relaxed = true;
+      }
+    }
+    relaxed = true;
+    const last = guard.size * LAST_ALLOWANCE;
+    const steps = goals.map((goal) => goal.error).filter((error) => error < last);
+    for (let step = guard.size * FIRST_ALLOWANCE; step < last; step *= GROWTH) steps.push(step);
+    // An error goal beyond the last allowance ends there.
+    for (const step of [...new Set([...steps, last])].sort((a, b) => a - b)) {
+      if (take((goal) => goal.error < step)) return;
+      allowance = step;
+      const leaving = guard.leave?.(step);
+      if (leaving && leaving.faces.length > 0) {
+        leaveOut(leaving.faces);
+        gone.push(...leaving.gone);
+        if (takeCounted()) return;
+      }
+      forced = false;
+      bodyLeft = null;
+      if (drain()) return;
+      if (!force) continue;
+      startForcing();
+      if (drain()) return;
+    }
+  };
+  // The new mesh as it is now; the state stays, so that the run can go on.
+  const build = (): { mesh: PolyMesh; intact: Uint8Array } => {
+    const intact = new Uint8Array(mesh.faces.length).fill(1);
+    for (let t = 0; t < total; t++) if (touched[t] || !alive[t]) intact[faceOf[t]] = 0;
+    const faces: number[][] = [];
+    const origin: number[] = [];
+    const newUvs: number[][] = [];
+    for (let t = 0; t < total; t++) {
+      const f = faceOf[t];
+      if (!alive[t] || (intact[f] && origin.at(-1) === f)) continue;
+      origin.push(f);
+      if (intact[f]) {
+        faces.push(weld ? mesh.faces[f].map((v) => weld[v]) : [...mesh.faces[f]]);
+        if (uvs) newUvs.push([...mesh.uvs![f]]);
+      } else {
+        faces.push([triangles[t * 3], triangles[t * 3 + 1], triangles[t * 3 + 2]]);
+        if (uvs) newUvs.push(Array.from(uvs.subarray(t * 6, t * 6 + 6)));
+      }
+    }
+    // Welded vertices come apart again: every sheet of the original gets its own.
+    const sheets = weld ? (sheetData ??= sheetsOf(mesh, weld)) : null;
+    const places = faces.map((_, i) => (sheets ? sheets.of[mesh.faces[origin[i]][0]] : 0));
+    const numbers = new Map<number, number>();
+    faces.forEach((face, i) => face.forEach((v) => numbers.set(v * count + places[i], 0)));
+    const kept = [...numbers.keys()].sort((a, b) => a - b);
+    const outside = new Map<number, [sheet: number, vertex: number][]>();
+    const positions: number[] = [];
+    kept.forEach((place, i) => {
+      numbers.set(place, i);
+      const [v, sheet] = [Math.floor(place / count), place % count];
+      const old = sheets ? sheets.member(v, sheet) : v;
+      for (let k = 0; k < 3; k++) positions.push(moved[v] ? P[v * 3 + k] + center[k] : mesh.positions[old * 3 + k]);
+      const list = outside.get(v);
+      if (list) list.push([sheet, i]);
+      else outside.set(v, [[sheet, i]]);
+    });
+    const marks: { seams: Edge[]; sharp: Edge[] } = { seams: [], sharp: [] };
+    for (const [e, f] of lines) {
+      if (!(f & (SEAM | SHARP))) continue;
+      const ends = outside.get(e % count);
+      for (const [sheet, a] of outside.get(Math.floor(e / count)) ?? []) {
+        const b = ends?.find(([s]) => s === sheet)?.[1];
+        if (b === undefined) continue;
+        if (f & SEAM) marks.seams.push([a, b]);
+        if (f & SHARP) marks.sharp.push([a, b]);
+      }
+    }
+    const result: PolyMesh = { positions, faces: faces.map((face, i) => face.map((v) => numbers.get(v * count + places[i])!)), ...(uvs ? { uvs: newUvs } : {}) };
+    const sources = (): MeshSources => ({
+      vertices: kept.map((place): VertexSource => {
+        const [v, sheet] = [Math.floor(place / count), place % count];
+        const own = (w: number) => (sheets ? sheets.member(w, sheet) : w);
+        const list = from[v];
+        if (!list) return { from: [[own(v), 1]], on: true };
+        return { from: Array.from({ length: list.length / 2 }, (_, i) => [own(list[i * 2]), list[i * 2 + 1]] as const), on: false };
+      }),
+      faces: origin,
+    });
+    return { mesh: carry(mesh, mesh.colors ? { ...result, colors: patchedColors(mesh, mesh.colors, result.faces, sources()) } : result, sources, marks), intact };
+  };
+  let sheetData: Sheets | undefined;
+
+  run();
+  take(() => true);
+  return results as Snapshot[];
+}
+
+interface Sheets {
+  /** Per vertex the number of its sheet (faces that share vertices). */
+  of: Int32Array;
+  /** The vertex of a sheet that a welded one stands for; the vertex itself where the sheet has none. */
+  member(welded: number, sheet: number): number;
+}
+
+function sheetsOf(mesh: PolyMesh, weld: Int32Array): Sheets {
+  const count = weld.length;
+  const { root, join } = groups(count);
+  for (const face of mesh.faces) for (const v of face) join(face[0], v);
+  const of = Int32Array.from({ length: count }, (_, v) => root(v));
+  const members = new Map<number, number>();
+  for (let v = count - 1; v >= 0; v--) members.set(weld[v] * count + of[v], v);
+  return { of, member: (welded, sheet) => members.get(welded * count + sheet) ?? welded };
+}
+
+/** Vertices, and the middles of large triangles, linked into a list per triangle. */
+function watchedPoints(triangles: Int32Array, alive: Uint8Array, P: Float64Array, weld: Int32Array | undefined, vertexGap: Float32Array | undefined, spacing: number) {
+  const total = triangles.length / 3;
+  const seen = new Uint8Array(P.length / 3);
+  const at: number[] = [];
+  const gap: number[] = [];
+  const next: number[] = [];
+  const head = new Int32Array(total).fill(-1);
+  const gapOf = new Float32Array(seen.length).fill(Infinity);
+  if (vertexGap) for (let v = 0; v < seen.length; v++) gapOf[weld ? weld[v] : v] = Math.min(gapOf[weld ? weld[v] : v], vertexGap[v]);
+  const add = (t: number, x: number, y: number, z: number, g: number) => {
+    at.push(x, y, z);
+    gap.push(g);
+    next.push(head[t]);
+    head[t] = next.length - 1;
+  };
+  let vertices = 0;
+  for (const v of triangles) {
+    vertices += seen[v] ? 0 : 1;
+    seen[v] = 1;
+  }
+  const step = Math.max(1, vertices / WATCHED);
+  let n = 0;
   for (let t = 0; t < total; t++) {
-    const f = faceOf[t];
-    if (!alive[t] || (intact[f] && origin.at(-1) === f)) continue;
-    origin.push(f);
-    if (intact[f]) {
-      faces.push([...mesh.faces[f]]);
-      if (uvs) newUvs.push([...mesh.uvs![f]]);
-    } else {
-      faces.push([triangles[t * 3], triangles[t * 3 + 1], triangles[t * 3 + 2]]);
-      if (uvs) newUvs.push(Array.from(uvs.subarray(t * 6, t * 6 + 6)));
+    if (!alive[t]) continue;
+    for (let k = 0; k < 3; k++) {
+      const v = triangles[t * 3 + k];
+      if (seen[v] === 2) continue;
+      seen[v] = 2;
+      if (Math.floor(n / step) !== Math.floor(++n / step)) add(t, P[v * 3], P[v * 3 + 1], P[v * 3 + 2], gapOf[v]);
     }
   }
-  for (const face of faces) for (const v of face) number[v] = 1;
-  const kept: number[] = [];
-  const positions: number[] = [];
-  for (let v = 0; v < count; v++) {
-    if (number[v] === -1) continue;
-    number[v] = kept.length;
-    kept.push(v);
-    for (let k = 0; k < 3; k++) positions.push(moved[v] ? P[v * 3 + k] + center[k] : mesh.positions[v * 3 + k]);
+  for (let t = 0; t < total; t++) {
+    if (!alive[t]) continue;
+    const corner = [triangles[t * 3], triangles[t * 3 + 1], triangles[t * 3 + 2]];
+    const [a, b, c] = corner.map((v) => [P[v * 3], P[v * 3 + 1], P[v * 3 + 2]]);
+    const longest = Math.max(...[[a, b], [b, c], [c, a]].map(([u, v]) => Math.hypot(u[0] - v[0], u[1] - v[1], u[2] - v[2])));
+    // Large triangles get points inside as well, dense ones are held by their vertices.
+    const cuts = Math.min(6, Math.floor(longest / spacing));
+    if (cuts === 0 && vertices >= WATCHED / 2) continue;
+    const g = Math.min(...corner.map((v) => gapOf[v]));
+    const n = Math.max(1, cuts) + 2;
+    for (let i = 1; i < n; i++) {
+      for (let j = 1; i + j < n; j++) add(t, ...([0, 1, 2].map((k) => (a[k] * i + b[k] * j + c[k] * (n - i - j)) / n) as [number, number, number]), g);
+    }
   }
-  const marks: { seams: Edge[]; sharp: Edge[] } = { seams: [], sharp: [] };
-  for (const [e, f] of lines) {
-    const a = number[Math.floor(e / count)];
-    const b = number[e % count];
-    if (a < 0 || b < 0) continue;
-    if (f & SEAM) marks.seams.push([a, b]);
-    if (f & SHARP) marks.sharp.push([a, b]);
-  }
-  const result: PolyMesh = { positions, faces: faces.map((face) => face.map((v) => number[v])), ...(uvs ? { uvs: newUvs } : {}) };
-  const sources = (): MeshSources => ({
-    vertices: kept.map((v): VertexSource => {
-      const list = from[v];
-      if (!list) return { from: [[v, 1]], on: true };
-      return { from: Array.from({ length: list.length / 2 }, (_, i) => [list[i * 2], list[i * 2 + 1]] as const), on: false };
-    }),
-    faces: origin,
-  });
-  return carry(mesh, mesh.colors ? { ...result, colors: patchedColors(mesh, mesh.colors, result.faces, sources()) } : result, sources, marks);
+  return { head, next: Int32Array.from(next), at: Float64Array.from(at), gap: vertexGap ? Float32Array.from(gap) : null };
 }

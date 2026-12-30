@@ -142,61 +142,37 @@ export class NearestSurface {
     return this.triangle !== -1;
   }
 
+  /** Whether any point is within `limit`: quicker than `find`, as the first one ends the search. */
+  within(x: number, y: number, z: number, limit: number, accept?: (triangle: number) => boolean): boolean {
+    if (this.nodes.length === 0) return false;
+    const best = limit * limit;
+    const { nodes, order, stack } = this;
+    stack.length = 0;
+    stack.push(0);
+    while (stack.length > 0) {
+      const node = stack.pop()!;
+      const first = nodes[node * 8 + 6];
+      const count = nodes[node * 8 + 7];
+      if (count === 0) {
+        const [a, b] = [this.boxDistance(first, x, y, z), this.boxDistance(first + 1, x, y, z)];
+        if (a <= b) {
+          if (b <= best) stack.push(first + 1);
+          if (a <= best) stack.push(first);
+        } else {
+          if (a <= best) stack.push(first);
+          if (b <= best) stack.push(first + 1);
+        }
+        continue;
+      }
+      for (let i = first; i < first + count; i++) if ((!accept || accept(order[i])) && this.closest(order[i], x, y, z) <= best) return true;
+    }
+    return false;
+  }
+
   /** Squared distance to triangle t (Ericson, Real-Time Collision Detection 5.1.5); the point goes to the module variables. */
   private closest(t: number, x: number, y: number, z: number): number {
-    const { positions: p, triangles } = this;
-    const a = triangles[t * 3] * 3;
-    const b = triangles[t * 3 + 1] * 3;
-    const c = triangles[t * 3 + 2] * 3;
-    const ax = p[a];
-    const ay = p[a + 1];
-    const az = p[a + 2];
-    const abx = p[b] - ax;
-    const aby = p[b + 1] - ay;
-    const abz = p[b + 2] - az;
-    const acx = p[c] - ax;
-    const acy = p[c + 1] - ay;
-    const acz = p[c + 2] - az;
-    const apx = x - ax;
-    const apy = y - ay;
-    const apz = z - az;
-    const d1 = abx * apx + aby * apy + abz * apz;
-    const d2 = acx * apx + acy * apy + acz * apz;
-    let v = 0;
-    let w = 0;
-    if (!(d1 <= 0 && d2 <= 0)) {
-      const bpx = x - p[b];
-      const bpy = y - p[b + 1];
-      const bpz = z - p[b + 2];
-      const d3 = abx * bpx + aby * bpy + abz * bpz;
-      const d4 = acx * bpx + acy * bpy + acz * bpz;
-      const cpx = x - p[c];
-      const cpy = y - p[c + 1];
-      const cpz = z - p[c + 2];
-      const d5 = abx * cpx + aby * cpy + abz * cpz;
-      const d6 = acx * cpx + acy * cpy + acz * cpz;
-      const vc = d1 * d4 - d3 * d2;
-      const vb = d5 * d2 - d1 * d6;
-      const va = d3 * d6 - d5 * d4;
-      if (d3 >= 0 && d4 <= d3) v = 1;
-      else if (d6 >= 0 && d5 <= d6) w = 1;
-      else if (vc <= 0 && d1 >= 0 && d3 <= 0) v = d1 / (d1 - d3 || 1);
-      else if (vb <= 0 && d2 >= 0 && d6 <= 0) w = d2 / (d2 - d6 || 1);
-      else if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) {
-        w = (d4 - d3) / (d4 - d3 + (d5 - d6) || 1);
-        v = 1 - w;
-      } else {
-        const sum = va + vb + vc || 1;
-        v = vb / sum;
-        w = vc / sum;
-      }
-    }
-    cx = ax + abx * v + acx * w;
-    cy = ay + aby * v + acy * w;
-    cz = az + abz * v + acz * w;
-    cv = v;
-    cw = w;
-    return (cx - x) ** 2 + (cy - y) ** 2 + (cz - z) ** 2;
+    const { positions, triangles } = this;
+    return triangleDistance2(positions, triangles[t * 3] * 3, triangles[t * 3 + 1] * 3, triangles[t * 3 + 2] * 3, x, y, z);
   }
 }
 
@@ -205,6 +181,104 @@ let cy = 0;
 let cz = 0;
 let cv = 0;
 let cw = 0;
+
+/** Squared distance of a point to the triangle whose corners start at a, b and c in `p`. */
+export function triangleDistance2(p: ArrayLike<number>, a: number, b: number, c: number, x: number, y: number, z: number): number {
+  const ax = p[a];
+  const ay = p[a + 1];
+  const az = p[a + 2];
+  const abx = p[b] - ax;
+  const aby = p[b + 1] - ay;
+  const abz = p[b + 2] - az;
+  const acx = p[c] - ax;
+  const acy = p[c + 1] - ay;
+  const acz = p[c + 2] - az;
+  const apx = x - ax;
+  const apy = y - ay;
+  const apz = z - az;
+  const d1 = abx * apx + aby * apy + abz * apz;
+  const d2 = acx * apx + acy * apy + acz * apz;
+  let v = 0;
+  let w = 0;
+  if (!(d1 <= 0 && d2 <= 0)) {
+    const bpx = x - p[b];
+    const bpy = y - p[b + 1];
+    const bpz = z - p[b + 2];
+    const d3 = abx * bpx + aby * bpy + abz * bpz;
+    const d4 = acx * bpx + acy * bpy + acz * bpz;
+    const cpx = x - p[c];
+    const cpy = y - p[c + 1];
+    const cpz = z - p[c + 2];
+    const d5 = abx * cpx + aby * cpy + abz * cpz;
+    const d6 = acx * cpx + acy * cpy + acz * cpz;
+    const vc = d1 * d4 - d3 * d2;
+    const vb = d5 * d2 - d1 * d6;
+    const va = d3 * d6 - d5 * d4;
+    if (d3 >= 0 && d4 <= d3) v = 1;
+    else if (d6 >= 0 && d5 <= d6) w = 1;
+    else if (vc <= 0 && d1 >= 0 && d3 <= 0) v = d1 / (d1 - d3 || 1);
+    else if (vb <= 0 && d2 >= 0 && d6 <= 0) w = d2 / (d2 - d6 || 1);
+    else if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) {
+      w = (d4 - d3) / (d4 - d3 + (d5 - d6) || 1);
+      v = 1 - w;
+    } else {
+      const sum = va + vb + vc || 1;
+      v = vb / sum;
+      w = vc / sum;
+    }
+  }
+  cx = ax + abx * v + acx * w;
+  cy = ay + aby * v + acy * w;
+  cz = az + abz * v + acz * w;
+  cv = v;
+  cw = w;
+  return (cx - x) ** 2 + (cy - y) ** 2 + (cz - z) ** 2;
+}
+
+/**
+ * Up to about `budget` points spread over a surface: its vertices, and points inside triangles by their size. Quicker than
+ * `oneSidedDeviation` on dense meshes and closer on coarse ones.
+ */
+export function spreadPoints(positions: ArrayLike<number>, triangles: ArrayLike<number>, budget: number, visit: (x: number, y: number, z: number) => void): void {
+  const p = positions;
+  const n = triangles.length / 3;
+  const used = new Uint8Array(p.length / 3);
+  let vertices = 0;
+  for (let i = 0; i < triangles.length; i++) {
+    if (!used[triangles[i]]) vertices++;
+    used[triangles[i]] = 1;
+  }
+  const step = Math.max(1, Math.ceil(vertices / budget));
+  let at = 0;
+  for (let v = 0; v < used.length; v++) if (used[v] && at++ % step === 0) visit(p[v * 3], p[v * 3 + 1], p[v * 3 + 2]);
+  const left = budget - vertices / step;
+  if (left <= 0) return;
+  const areas = new Float64Array(n);
+  let all = 0;
+  for (let t = 0; t < n; t++) all += areas[t] = triangleArea(p, triangles[t * 3] * 3, triangles[t * 3 + 1] * 3, triangles[t * 3 + 2] * 3);
+  let owed = 0;
+  for (let t = 0; t < n; t++) {
+    owed += (left * areas[t]) / (all || 1);
+    if (owed < 1) continue;
+    const [a, b, c] = [triangles[t * 3] * 3, triangles[t * 3 + 1] * 3, triangles[t * 3 + 2] * 3];
+    // Middles of the parts of a triangle cut into k * k.
+    const k = Math.max(1, Math.round(Math.sqrt(owed)));
+    owed -= k * k;
+    for (let i = 0; i < k; i++) {
+      for (let j = 0; j < 2 * (k - i) - 1; j++) {
+        const u = (i + (j % 2 === 0 ? 1 : 2) / 3) / k;
+        const w = (j / 2 + (j % 2 === 0 ? 1 / 3 : 1 / 6)) / k;
+        visit(p[a] + (p[b] - p[a]) * u + (p[c] - p[a]) * w, p[a + 1] + (p[b + 1] - p[a + 1]) * u + (p[c + 1] - p[a + 1]) * w, p[a + 2] + (p[b + 2] - p[a + 2]) * u + (p[c + 2] - p[a + 2]) * w);
+      }
+    }
+  }
+}
+
+function triangleArea(p: ArrayLike<number>, a: number, b: number, c: number): number {
+  const [ux, uy, uz] = [p[b] - p[a], p[b + 1] - p[a + 1], p[b + 2] - p[a + 2]];
+  const [vx, vy, vz] = [p[c] - p[a], p[c + 1] - p[a + 1], p[c + 2] - p[a + 2]];
+  return Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) / 2;
+}
 
 export function surfaceArea(mesh: PolyMesh): number {
   const { triangles } = meshTriangles(mesh);

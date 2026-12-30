@@ -736,16 +736,16 @@ export async function fitColliders(mesh: PolyMesh, options: ColliderOptions): Pr
   };
 }
 
-/** Distances to a surface that are 0 for points `within`. */
+/** Distances to a surface that are 0 for points `inside`. */
 class Beyond extends NearestSurface {
   constructor(
     mesh: PolyMesh,
-    private readonly within: (x: number, y: number, z: number) => boolean,
+    private readonly inside:(x: number, y: number, z: number) => boolean,
   ) {
     super(mesh.positions, surfaceOf(mesh).triangles);
   }
   override find(x: number, y: number, z: number): boolean {
-    if (!this.within(x, y, z)) {
+    if (!this.inside(x, y, z)) {
       if (!super.find(x, y, z)) return false;
       // Behind the nearest face is inside too: the grid is too coarse to see that close to the surface.
       const [a, b, c] = toPoints([0, 1, 2].flatMap((k) => [0, 1, 2].map((i) => this.positions[this.triangles[this.triangle * 3 + k] * 3 + i])));

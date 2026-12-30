@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { isClosedManifold, volume } from '../modifiers/testing';
 import type { PolyMesh } from '../types';
-import { decimate, dropSmallParts, looseParts, shareTriangles, triangleCount } from './decimate';
+import { decimate, dropSmallParts, looseParts, triangleCount } from './decimate';
 import { concatMeshes } from './attributes';
 import { deviation, surfaceOf } from './nearest';
 import { faceNormal } from './polymesh';
@@ -198,17 +198,6 @@ describe('stubborn meshes', () => {
     const forced = decimate(torus, { triangles: 6, force: true });
     expect(forced.reached).toBe(true);
     expect(forced.triangles).toBeGreaterThan(0);
-  });
-
-  it('shares triangles out by the detail and leaves none without', () => {
-    const plain = createPrimitive('uv_sphere', { segments: 48, rings: 24 });
-    const wavy = grid(40, 0.2);
-    const flat = grid(40);
-    const [a, b, c] = shareTriangles([plain, wavy, flat], 1200, false);
-    expect(a + b + c).toBeLessThanOrEqual(1200);
-    expect(a + b + c).toBeGreaterThan(1100);
-    expect(c).toBeLessThan(b);
-    expect(Math.min(a, b, c)).toBeGreaterThan(50);
   });
 });
 

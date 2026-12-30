@@ -7,6 +7,7 @@ import { requireBatch, fileStem } from '../batch/load';
 import { heavyWork } from '../mesh/heavy';
 import type { LodGoal, LodLevel } from '../mesh/lod';
 import { withFaceMaterials } from '../mesh/faceMaterials';
+import { transformMatrix } from '../modifiers/boolean';
 import { evaluateWithShapes } from '../modifiers/evaluate';
 import { REFS_HINT } from '../refs';
 import { activeDoc, nameAllocator, newId } from '../state';
@@ -24,7 +25,6 @@ import {
   overFiles,
   pictureResult,
   shotSheet,
-  sizeOf,
   sourcesOf,
   withoutEarlier,
   writeModel,
@@ -75,7 +75,7 @@ async function build(services: Services, state: DocState, documentName: string, 
   const meshes = sources.objects.map((o) => {
     const { mesh, dropped } = evaluateWithShapes(sources.flat, o.id);
     if (dropped.length > 0) warnings.push(`"${o.name}": its modifiers cannot keep the shape keys ${dropped.join(', ')}`);
-    return { mesh, scale: sizeOf(o) };
+    return { mesh, matrix: transformMatrix(o.transform), material: o.materialId };
   });
   const diagonal = diagonalOf(boundsOfAll(sources.flat, sources.objects));
   const faces = meshes.reduce((n, { mesh }) => n + mesh.faces.length, 0);
@@ -86,10 +86,12 @@ async function build(services: Services, state: DocState, documentName: string, 
     const invisibleFrom = level.deviation / ((p.levels[i].pixels ?? 1) * pixel);
     const distance = p.levels[i].distance ?? Math.max(invisibleFrom, diagonal);
     const left = sources.objects.filter((_, n) => level.meshes[n] === null).map((o) => o.name);
-    if (!level.reached) warnings.push(`Level ${i + 1} has ${level.triangles} triangles instead of ${goals[i].triangles ?? Math.round(level.before * goals[i].ratio!)}: outlines, material borders, UV seams${goals[i].maxError !== undefined ? ', the allowed deviation' : ''} and closed parts need the rest`);
+    const wanted = Math.min(goals[i].triangles ?? Infinity, Math.round(level.before * (goals[i].ratio ?? Infinity)));
+    if (!level.reached) warnings.push(`Level ${i + 1} has ${level.triangles} triangles instead of ${wanted}: with fewer, ${goals[i].maxError !== undefined ? 'the allowed deviation would be exceeded or ' : ''}parts would lose their shape. Fewer materials, UV seams and separate parts allow lower levels`);
     return {
       name: `${sources.name}_LOD${i + 1}`,
       triangles: level.triangles,
+      ...(level.reached ? {} : { reached: false, wantedTriangles: wanted }),
       ratio: round(level.triangles / Math.max(1, level.before), 3),
       distance: round(distance),
       maxDeviation: round(level.deviation),
@@ -215,8 +217,8 @@ export const lodGenerate = defineCommand({
   id: 'lod.generate',
   title: 'Vereinfachte Stufen erzeugen',
   description:
-    'Make levels of detail (LODs): simpler versions of a model for larger distances, by collapsing edges with the least error. Outlines and open edges, material borders, UV seams and marked edges keep their course; UVs, materials per face, skin weights and shape keys are kept; small parts (buttons, screws) vanish completely instead of turning into splinters. ' +
-    'Each entry of "levels" has a goal: "triangles" or "ratio" (of the whole model), or a "distance" with the deviation in "pixels" that is allowed there (default 1) - then as many triangles go as this allows; both together: whichever stops first. Every level is made from the original. ' +
+    'Make levels of detail (LODs): simpler versions of a model for larger distances, by collapsing edges with the least error. Outlines and open edges, material borders, UV seams and marked edges keep their course; UVs, materials per face, skin weights and shape keys are kept; small parts (buttons, screws) and parts that others of the same material cover vanish completely instead of turning into splinters. All objects are simplified together: the triangles stay where they are needed most, and objects that share an edge keep sharing it. No surface moves further than about 1.5 percent of the model\'s size: when a goal needs more than that, the level keeps more triangles, "reached" is false and a warning says so. ' +
+    'Each entry of "levels" has a goal: "triangles" or "ratio" (of the whole model), or a "distance" with the deviation in "pixels" that is allowed there (default 1) - then as many triangles go as this allows; both together: whichever stops first. Deviations are measured against the original. ' +
     'IN THE DOCUMENT (ids; default: all visible meshes): the levels are new hidden objects <name>_LOD1, ... in the same place, for several objects as groups <name>_LOD1, ... with one object per source; the originals stay as they are. They move, are bound to bones and are attached like their source. A second run replaces the levels of the first. ' +
     'OVER FILES (files): .lowpo, .obj, .glb and .gltf, folders with their subfolders or patterns, without opening tabs; every level becomes a file <name>_LOD1.<format> next to the original (or in outDir), with the objects under their own names; files that already are levels are skipped. Several files run as a job: poll job_status { jobId }. ' +
     'Returns per level the triangles, the measured largest and mean deviation in meters (of what the level keeps; dropped parts are counted separately), the deviation in pixels at its distance, the share of the screen height for Unity\'s LODGroup, and a picture: every level close up, and below it at its distance in the size it has on the screen. dryRun computes the same numbers (and the picture) and changes nothing. ' +

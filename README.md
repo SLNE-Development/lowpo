@@ -44,6 +44,23 @@ that Lowpo generates on first start. Click the MCP indicator in the status bar t
 claude mcp add --transport http lowpo http://127.0.0.1:4737/mcp --header "Authorization: Bearer <token>"
 ```
 
+## Command line
+
+`lowpo-cli` lies next to the app (on Windows in `%LOCALAPPDATA%\Lowpo`; the installer does not change the `PATH`). It
+runs any command of the editor without a window and next to an open editor, prints JSON and ends with 0 (done, nothing
+found), 1 (findings or errors) or 2 (wrong usage):
+
+```bash
+lowpo-cli render models/ --output sheet.png --columns 6
+lowpo-cli export models/ --format obj --output ../game/Assets/Models   # only what changed
+lowpo-cli run models/ --script fix.js --backup --concurrency 4 --memory-limit 3000 --dry-run
+lowpo-cli call files.search --files models/ --query chair --max-triangles 2000
+lowpo-cli commands                                                      # all of them; describe <command> explains one
+```
+
+`lowpo-cli python <folder>` writes a Python package that builds, checks, reads and writes models without the editor and
+calls the command line: see [python/README.md](python/README.md).
+
 ## Build from source
 
 Requirements:

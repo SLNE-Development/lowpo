@@ -34,7 +34,7 @@ describe('files.run', () => {
       { tool: 'scene_add_primitive', params: { type: 'cube', name: 'Lid' }, as: 'lid' },
       { tool: 'scene_rename_object', params: { id: '$lid.id', name: '$$5 lid' } },
     ];
-    const result = await t.run({ files: ['/art/a.lowpo'], commands, script: { code: 'console.log("hi"); return (await lowpo.state()).objects.map((o) => o.name).concat(args)', args: ['x'] } });
+    const result = await t.run({ files: ['/art/a.lowpo'], commands, script: { code: 'console.log("hi"); return (await lowpo.state()).objects.map((o) => o.name).concat(args)' }, args: ['x'] });
     expect(result.results).toEqual([{ file: '/art/a.lowpo', result: ['Box', '$5 lid', 'x'], logs: ['hi'], warnings: undefined }]);
     await expect(t.run({ files: ['/art'], commands: [{ tool: 'scene_rename_object', params: { id: '$nope' } }] })).rejects.toThrow('"$nope" does not name an earlier command');
     await expect(t.run({ files: ['/art'], commands: [{ tool: 'document_close' }] })).rejects.toThrow('cannot run on a file that is not open');

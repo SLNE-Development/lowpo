@@ -37,6 +37,8 @@ describe('parseCommandLine', () => {
     expect(() => parse('files.search', '--max-tris', '5')).toThrow(/Unknown option --max-tris.*--max-triangles/);
     expect(() => parse('files.search', '--max-triangles', 'many')).toThrow('needs a number');
     expect(() => parse('files.search', '--max-triangles')).toThrow('needs a value');
+    expect(() => parse('files.run', 'a', '--script', 'x.py', '--script.timeout-ms', '500')).toThrow('--script is given both');
+    expect(parse('files.run', 'a', '--script', 'x.py', '--args', '{"n":7}').params).toMatchObject({ script: 'x.py', args: { n: 7 } });
     expect(() => parse('file.locks', 'x')).toThrow(UsageError);
   });
 });

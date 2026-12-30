@@ -526,7 +526,8 @@ impl<F: Frontend> Frontend for ForAgent<'_, F> {
 
   fn call(&self, command: &str, mut params: Value, timeout: Duration) -> impl Future<Output = Reply> + Send {
     if let (Some(agent), Value::Object(map)) = (&self.agent, &mut params) {
-      map.insert(AGENT_FIELD.into(), json!(agent));
+      // One that is there comes from a call in a batch that names its own agent.
+      map.entry(AGENT_FIELD).or_insert_with(|| json!(agent));
     }
     self.inner.call(command, params, timeout)
   }

@@ -64,7 +64,7 @@ export const filesRunCommands = [
         .union([
           absolute('script'),
           z.object({
-            language: z.enum(['js', 'python']).default('js'),
+            language: z.enum(['js', 'python']).optional().describe('Default: by the file, else js.'),
             code: z.string().max(5_000_000).optional(),
             file: absolute('file').optional(),
             include: z.array(absolute('include')).max(20).optional(),
@@ -73,6 +73,7 @@ export const filesRunCommands = [
           }),
         ])
         .optional(),
+      args: z.unknown().optional().describe('The args of the script (instead of args in script).'),
       check: z.union([z.boolean(), checkSchema]).default(false).describe('true = model_check with its defaults; high findings keep a file from being written.'),
       save: z.boolean().default(true),
       output: absolute('output').optional().describe('Folder for the saved models instead of replacing the files.'),
@@ -97,7 +98,13 @@ export const filesRunCommands = [
       if (p.commands) checkSteps(p.commands as Step[], find);
       if (p.check && !find('model.check')) throw new Error(NO_CHECK);
       if (p.resume && !p.report) throw new Error('resume needs the report of the run to go on with');
-      const script = typeof p.script === 'string' ? { language: /\.py$/i.test(p.script) ? ('python' as const) : ('js' as const), file: p.script, timeoutMs: DEFAULT_SCRIPT_TIMEOUT } : p.script;
+      const given = typeof p.script === 'string' ? { file: p.script, timeoutMs: DEFAULT_SCRIPT_TIMEOUT } : p.script;
+      if (p.args !== undefined && !given) throw new Error('args are for a script: give script too');
+      const script = given && {
+        ...given,
+        language: ('language' in given ? given.language : undefined) ?? (/\.py$/i.test(given.file ?? '') ? ('python' as const) : ('js' as const)),
+        ...(p.args === undefined ? {} : { args: p.args }),
+      } as { language: 'js' | 'python'; code?: string; file?: string; include?: string[]; args?: unknown; timeoutMs: number } | undefined;
       if (script && (script.code === undefined) === (script.file === undefined)) throw new Error('script needs exactly one of "code" or "file"');
 
       const planned = await planFiles(services, p.files);
@@ -131,7 +138,7 @@ export const filesRunCommands = [
       };
       const work = JSON.stringify({ ...task, save: p.save, output: p.output, export: p.export });
       const workers = workerCount(services, items.length, p.concurrency, p.memoryLimit);
-      const report = p.report === undefined ? await jobs.dataPath(`files-run-${at}-${crypto.randomUUID().slice(0, 4)}.jsonl`) : slashes(p.report);
+      const report = p.report === undefined ? `${await jobs.dataPath('runs')}/${at}-${crypto.randomUUID().slice(0, 4)}.jsonl` : slashes(p.report);
       const journal = await Journal.open(jobs, report, work, p.dryRun, p.resume);
 
       return asJob(ctx, { kind: 'batch', title: 'files_run', detail: report, total: items.length, background: p.async }, async (progress) => {

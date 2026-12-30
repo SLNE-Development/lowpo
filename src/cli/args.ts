@@ -176,7 +176,8 @@ export const dashed = (name: string): string => `--${name.replaceAll(/[A-Z]/g, (
 function put(params: Record<string, unknown>, path: readonly string[], value: unknown, list: boolean): void {
   let at = params;
   for (const key of path.slice(0, -1)) {
-    if (typeof at[key] !== 'object' || at[key] === null) at[key] = {};
+    if (Object.hasOwn(at, key) && (typeof at[key] !== 'object' || at[key] === null)) throw new UsageError(`${dashed(key)} is given both as a value and by its fields (${dashed(path.join('.'))})`);
+    at[key] ??= {};
     at = at[key] as Record<string, unknown>;
   }
   const key = path.at(-1)!;

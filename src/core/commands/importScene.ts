@@ -6,6 +6,7 @@ import { ASSET_ID_SEPARATOR, combine, syncInstance } from '../assets/model';
 import { isMinecraft } from '../formats';
 import { transformMatrix } from '../modifiers/boolean';
 import { copyModifiers } from '../modifiers/copy';
+import { hasTarget, textureOf, withTarget } from '../modifiers/kinds';
 import {
   MAX_TEXTURE_BASE64,
   MAX_TEXTURE_SIZE,
@@ -607,8 +608,8 @@ export function addImported(state: DocState, scene: ImportedScene, fallbackName:
       const copy = idOfKey.get(target) ?? (options.keepOutsideTargets && own(state.objects, target) ? target : null);
       lost ||= copy === null;
       return copy;
-    });
-    if (lost) warnings.push(`"${object.name}": the target of its boolean modifier did not come along, so the modifier has no target now`);
+    }, (texture) => textureOfKey.get(texture) ?? null);
+    if (lost) warnings.push(`"${object.name}": the target of its ${object.modifiers.find(hasTarget)?.type ?? 'boolean'} modifier did not come along, so the modifier has no target now`);
     objects[object.id] = object.modifiers.length > 0 ? { ...object, modifiers } : object;
   });
   if (detached.length > 0) {
@@ -661,11 +662,11 @@ export function addImported(state: DocState, scene: ImportedScene, fallbackName:
 
 /**
  * Materials and textures of a document as an importer's scene holds them (maps by index). `materialIds` /
- * `textureIds` pick them; without `textureIds` the textures those materials use.
+ * `textureIds` pick them; without `textureIds` the textures those materials use and `also`.
  */
-function indexAssets(state: DocState, materialIds: readonly string[], textureIds?: readonly string[]) {
+function indexAssets(state: DocState, materialIds: readonly string[], textureIds?: readonly string[], also: readonly string[] = []) {
   const picked = materialIds.map((id) => state.materials[id]);
-  const textureKeys = [...(textureIds ?? new Set(picked.flatMap((m) => Object.values(m.maps))))].filter((id) => own(state.textures, id));
+  const textureKeys = [...(textureIds ?? new Set([...picked.flatMap((m) => Object.values(m.maps)), ...also]))].filter((id) => own(state.textures, id));
   const textureIndex = new Map(textureKeys.map((id, index) => [id, index]));
   const textures = textureKeys.map((key) => {
     const { id: _id, ...texture } = state.textures[key];
@@ -702,6 +703,7 @@ export function projectToScene(state: DocState, only?: ReadonlySet<string>): Imp
     state,
     Object.keys(state.materials).filter((id) => !only || used.has(id)),
     only ? undefined : Object.keys(state.textures),
+    chosen.flatMap((o) => o.modifiers.flatMap((m) => textureOf(m) ?? [])),
   );
   const materialIndex = new Map(assets.materialKeys.map((id, index) => [id, index]));
 
@@ -737,7 +739,7 @@ export function projectToScene(state: DocState, only?: ReadonlySet<string>): Imp
       ...shadingFields(object),
       visible: object.visible,
       // A target that is gone already did nothing; it is not something a copy loses.
-      modifiers: object.modifiers.map((m) => (m.type === 'boolean' && m.targetId !== null && !own(state.objects, m.targetId) ? { ...m, targetId: null } : m)),
+      modifiers: object.modifiers.map((m) => withTarget(m, (target) => (own(state.objects, target) ? target : null))),
       key: object.id,
       material: object.materialId === null ? null : (materialIndex.get(object.materialId) ?? null),
       group: object.groupId === null ? null : (groupIndex.get(object.groupId) ?? null),

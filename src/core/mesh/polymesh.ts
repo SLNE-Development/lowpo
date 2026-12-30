@@ -4,6 +4,10 @@ import { asShading, cornerNormals, needsCornerNormals, newell, vertexNormals as 
 import { soupTangents } from './tangents';
 import { markedEdges } from './topology';
 
+/** Named selections as a mesh stores them: existing faces only, ascending and unique. */
+const tidySelections = (selections: Readonly<Record<string, readonly number[]>>, faces: number): Record<string, number[]> =>
+  Object.fromEntries(Object.entries(selections).map(([name, list]) => [name, [...new Set(list)].filter((f) => f < faces).sort((a, b) => a - b)]));
+
 /** Validates untrusted mesh data (project files, MCP input). */
 export const polyMeshSchema = z
   .object({
@@ -13,6 +17,7 @@ export const polyMeshSchema = z
     seams: z.array(z.tuple([z.number(), z.number()])).optional(),
     sharp: z.array(z.tuple([z.number(), z.number()])).optional(),
     faceMaterials: z.array(z.string().nullable()).optional(),
+    selections: z.record(z.string(), z.array(z.number().int().nonnegative())).optional(),
   })
   .superRefine((m, ctx) => {
     if (m.positions.length % 3 !== 0) {
@@ -40,7 +45,8 @@ export const polyMeshSchema = z
       }
     }
   })
-  // Marked edges that are none are dropped rather than refusing the file.
+  // Marked edges and selected faces that are none are dropped rather than refusing the file.
+  .transform(({ selections, ...m }) => (selections ? { ...m, selections: tidySelections(selections, m.faces.length) } : m))
   .transform((m) => {
     if (!m.seams && !m.sharp) return m;
     const { seams, sharp, ...mesh } = m;

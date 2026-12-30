@@ -215,6 +215,7 @@ pub fn native_tools() -> Vec<NativeTool> {
             "description": "Absolute path of the file to import: .glb, .gltf, .obj, .stl, .ply, .fbx, or an image (.png, .jpg, .jpeg, .webp)."
           },
           "hierarchy": hierarchy_schema(),
+          "materials": materials_schema(),
           "documentId": document_id_schema()
         },
         "required": ["path"],
@@ -260,6 +261,7 @@ pub fn native_tools() -> Vec<NativeTool> {
             "description": "Reuse materials of the document that are equal to imported ones (same name and values) instead of adding copies."
           },
           "hierarchy": hierarchy_schema(),
+          "materials": materials_schema(),
           "documentId": document_id_schema()
         },
         "required": ["path"],
@@ -788,17 +790,38 @@ fn opt_hierarchy(map: &Map<String, Value>) -> Result<Option<&str>, String> {
   }
 }
 
+/// What a mesh with several materials becomes (`importMaterials` in src/core/types.ts).
+const IMPORT_MATERIALS: [&str; 2] = ["split", "faces"];
+
+fn materials_schema() -> Value {
+  json!({
+    "type": "string",
+    "enum": IMPORT_MATERIALS,
+    "default": "split",
+    "description": "Only for .obj, .glb, .gltf and .fbx: what a mesh with several materials becomes. split (default): one object per material. faces: ONE object whose faces have different materials, welded where they meet."
+  })
+}
+
+fn opt_materials(map: &Map<String, Value>) -> Result<Option<&str>, String> {
+  match map.get("materials") {
+    None | Some(Value::Null) => Ok(None),
+    Some(Value::String(value)) if IMPORT_MATERIALS.contains(&value.as_str()) => Ok(Some(value)),
+    Some(_) => Err("\"materials\" must be \"split\" or \"faces\"".into()),
+  }
+}
+
 struct ImportArgs<'a> {
   path: &'a str,
   format: String,
   is_image: bool,
   hierarchy: Option<&'a str>,
+  materials: Option<&'a str>,
   document_id: Option<&'a str>,
 }
 
 impl<'a> ImportArgs<'a> {
   fn parse(args: &'a Value) -> Result<Self, String> {
-    let map = object(args, "file_import", &["path", "hierarchy", "documentId"])?;
+    let map = object(args, "file_import", &["path", "hierarchy", "materials", "documentId"])?;
     let path = req_str(map, "path")?;
     require_absolute(path)?;
     let format = files::extension(path);
@@ -814,7 +837,14 @@ impl<'a> ImportArgs<'a> {
       };
       return Err(format!("Cannot import .{format} files. Supported import formats: {IMPORT_FORMATS}.{hint}"));
     }
-    Ok(Self { path, format, is_image, hierarchy: opt_hierarchy(map)?, document_id: opt_str(map, "documentId")? })
+    Ok(Self {
+      path,
+      format,
+      is_image,
+      hierarchy: opt_hierarchy(map)?,
+      materials: opt_materials(map)?,
+      document_id: opt_str(map, "documentId")?,
+    })
   }
 }
 
@@ -828,8 +858,8 @@ struct PlaceArgs<'a> {
 
 impl<'a> PlaceArgs<'a> {
   fn parse(args: &'a Value) -> Result<Self, String> {
-    const KEYS: [&str; 9] =
-      ["path", "position", "rotation", "scale", "groupId", "name", "reuseMaterials", "hierarchy", "documentId"];
+    const KEYS: [&str; 10] =
+      ["path", "position", "rotation", "scale", "groupId", "name", "reuseMaterials", "hierarchy", "materials", "documentId"];
     let map = object(args, "scene_place_model", &KEYS)?;
     let path = req_str(map, "path")?;
     require_absolute(path)?;
@@ -885,6 +915,9 @@ impl<'a> PlaceArgs<'a> {
     }
     if let Some(hierarchy) = opt_hierarchy(map)? {
       placement.insert("hierarchy".into(), json!(hierarchy));
+    }
+    if let Some(materials) = opt_materials(map)? {
+      placement.insert("materials".into(), json!(materials));
     }
     Ok(Self { path, format, placement, document_id: opt_str(map, "documentId")? })
   }
@@ -1165,7 +1198,7 @@ async fn file_export<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, S
 }
 
 async fn file_import<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, String> {
-  let ImportArgs { path, format, is_image, hierarchy, document_id } = ImportArgs::parse(args)?;
+  let ImportArgs { path, format, is_image, hierarchy, materials, document_id } = ImportArgs::parse(args)?;
   let bytes = files::read_bytes_limited(path).await?;
   if bytes.is_empty() {
     return Err(format!("\"{path}\" is empty"));
@@ -1187,6 +1220,9 @@ async fn file_import<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, S
     let mut params = json!({ "format": format, "name": file_name(path), "base64": files::encode_base64(&bytes) });
     if let Some(hierarchy) = hierarchy {
       params["hierarchy"] = json!(hierarchy);
+    }
+    if let Some(materials) = materials {
+      params["materials"] = json!(materials);
     }
     frontend.call("import.file", with_document(params, document_id), FILE_TIMEOUT).await?
   };

@@ -41,6 +41,12 @@ import {
   Shapes,
   Square,
   Torus,
+  Layers2,
+  Route,
+  Shrink,
+  Sun,
+  Waves,
+  Worm,
   type LucideIcon,
 } from 'lucide-react';
 import type { PrimitiveType } from '../core/mesh/primitives';
@@ -111,4 +117,13 @@ export const modifierIcons: Record<ModifierType, LucideIcon> = {
   subdivision: Grid2x2,
   array: CopyPlus,
   boolean: SquaresSubtract,
+  bevel: SquareRoundCorner,
+  solidify: Layers2,
+  deform: Worm,
+  shrinkwrap: Shrink,
+  lattice: Grid3x3,
+  displace: Waves,
+  curve: Route,
+  weld: Merge,
+  weighted_normals: Sun,
 };

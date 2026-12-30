@@ -41,6 +41,7 @@ fn place_model_checks_the_path_and_params_before_reading() {
     ("name", json!(5), "\"name\" must be a non-empty string"),
     ("reuseMaterials", json!("yes"), "\"reuseMaterials\" must be true or false"),
     ("hierarchy", json!("bones"), "\"hierarchy\" must be \"auto\", \"objects\" or \"groups\""),
+    ("materials", json!("one"), "\"materials\" must be \"split\" or \"faces\""),
     ("documentId", json!(1), "\"documentId\" must be a non-empty string"),
     ("postion", json!([0, 0, 0]), "Unknown parameter \"postion\" for scene_place_model"),
   ] {
@@ -81,7 +82,7 @@ fn place_model_forwards_the_file_and_the_placement() {
   let mock = Mock::new();
   let args = json!({
     "path": model, "position": [1, 0.5, -2], "rotation": [0, 90, 0], "scale": [1, 2, 1], "groupId": "Furniture",
-    "name": " Chair 1 ", "reuseMaterials": false, "hierarchy": "objects", "documentId": "doc2"
+    "name": " Chair 1 ", "reuseMaterials": false, "hierarchy": "objects", "materials": "faces", "documentId": "doc2"
   });
   assert!(!call(&mock, "scene_place_model", args).is_error);
   assert_eq!(
@@ -89,7 +90,7 @@ fn place_model_forwards_the_file_and_the_placement() {
     json!({
       "format": "glb", "name": "Dining Chair.GLB", "base64": "AQID", "position": [1, 0.5, -2], "rotation": [0, 90, 0],
       "scale": [1, 2, 1], "groupId": "Furniture", "groupName": "Chair 1", "reuseMaterials": false,
-      "hierarchy": "objects", "documentId": "doc2"
+      "hierarchy": "objects", "materials": "faces", "documentId": "doc2"
     })
   );
 
@@ -423,6 +424,9 @@ fn file_import_and_open_forward_the_document() {
       json!({ "format": "glb", "name": "tank.glb", "base64": "CQkJCQ==", "hierarchy": hierarchy })
     );
   }
+  let faces = Mock::new();
+  assert!(!call(&faces, "file_import", json!({ "path": nodes, "materials": "faces" })).is_error);
+  assert_eq!(params_of(&faces, "import.file")["materials"], "faces");
   let message = error_of(&call(&mock, "file_import", json!({ "path": nodes, "hierarchy": "bones" })));
   assert!(message.contains("\"hierarchy\" must be"), "{message}");
 

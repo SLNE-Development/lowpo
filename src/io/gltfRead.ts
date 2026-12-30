@@ -335,6 +335,7 @@ export async function readGltf(bytes: Uint8Array<ArrayBuffer>, fallbackName: str
     },
     flipV: true,
     fallbackName,
+    pieceOf: (node) => (nodeIndex(node) === undefined && node.parent && nodeIndex(node.parent) !== undefined ? node.parent : null),
     material: (material: ThreeMaterial) => {
       const index = gltf.parser.associations.get(material)?.materials;
       return typeof index === 'number' ? (materialOf[index] ?? null) : null;

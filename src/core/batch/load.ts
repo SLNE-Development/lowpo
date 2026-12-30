@@ -2,7 +2,7 @@
 import { addImported } from '../commands/importScene';
 import { parseProject } from '../project';
 import { emptyDocState } from '../state';
-import type { DocState, ImportFormat, Services } from '../types';
+import type { DocState, ImportFormat, ImportMaterials, Services } from '../types';
 import type { BatchService } from './service';
 
 /** Formats that commands over many files read. */
@@ -23,15 +23,18 @@ const toBase64 = (bytes: Uint8Array): string => {
   return btoa(text);
 };
 
-/** Reads a model file into a document state. Rejects with a clear English message. */
-export async function loadModel(services: Services, path: string): Promise<{ name: string; state: DocState; warnings: string[] }> {
+/**
+ * Reads a model file into a document state. Rejects with a clear English message. `materials`: what a mesh with several
+ * materials becomes, an object per material (default) or one object with materials per face.
+ */
+export async function loadModel(services: Services, path: string, materials?: ImportMaterials): Promise<{ name: string; state: DocState; warnings: string[] }> {
   const { files } = requireBatch(services);
   const name = fileStem(path);
   const format = fileExtension(path);
   if (format === 'lowpo') return { name, state: parseProject(await files.readText(path)).state, warnings: [] };
   if (!services.importer) throw new Error('The importer is not ready yet');
   const content = format === 'obj' ? { text: await files.readText(path) } : { base64: toBase64(await files.readBytes(path)) };
-  const scene = await services.importer.import({ format: format as Exclude<ImportFormat, 'lowpo'>, name, ...content });
+  const scene = await services.importer.import({ format: format as Exclude<ImportFormat, 'lowpo'>, name, ...content, ...(materials ? { materials } : {}) });
   const { state } = addImported(emptyDocState, scene, name, { reuseMaterials: true });
   return { name, state: { ...state, selection: [], activeId: null }, warnings: scene.warnings };
 }

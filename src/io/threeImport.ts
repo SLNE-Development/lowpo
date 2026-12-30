@@ -68,6 +68,8 @@ export interface TreeOptions {
   edgeMarks?(node: Mesh): unknown;
   /** The auto smooth angle and weighting the file notes for a mesh (`extras.lowpo.shading`), as read: untrusted. */
   shading?(node: Mesh): unknown;
+  /** The node a mesh is only a piece of (GLTFLoader makes a node per primitive), or null if it stands for itself. */
+  pieceOf?(node: Mesh): Object3D | null;
   /** The weights of a mesh that a skeleton deforms, by vertex of its geometry; undefined for any other mesh. */
   skin?(node: Mesh): { armatureKey: string; bones: string[]; vertices: number[][] } | undefined;
 }
@@ -127,6 +129,7 @@ export function convertTree(root: Object3D, options: TreeOptions, walk?: (tree: 
   // Meshes that share a geometry and need no baking share the converted mesh.
   const shared = new Map<BufferGeometry, { mesh: PolyMesh; smooth: boolean }>();
 
+  const partOf = new Map<Object3D, number>();
   const placeOf = (node: Mesh) => {
     const transform = decomposeMatrix(node.matrixWorld);
     return transform ? { transform, bake: null } : { transform: IDENTITY, bake: node.matrixWorld };
@@ -148,7 +151,10 @@ export function convertTree(root: Object3D, options: TreeOptions, walk?: (tree: 
       }
     }
     const name = nameOf(node);
-    const note = readShadingNote(options.shading?.(node));
+    const whole = options.pieceOf?.(node) ?? node;
+    if (!partOf.has(whole)) partOf.set(whole, partOf.size);
+    const part = { part: partOf.get(whole)!, ...(whole !== node && !walk ? { partGroup: true as const } : {}) };
+    const note =readShadingNote(options.shading?.(node));
     const smooth = () => looksSmooth(plain(geometry.attributes.normal, 3), indices, positions.length / 3);
     const skin = options.skin?.(node);
     // Vertices at one place that differ in their weights (lids, lips, seams) stay apart.
@@ -158,7 +164,7 @@ export function convertTree(root: Object3D, options: TreeOptions, walk?: (tree: 
       skin ? { ...result.mesh, weights: { bones: skin.bones, vertices: result.sources.map((source) => skin.vertices[source] ?? []) } } : result.mesh;
     const push = (mesh: PolyMesh, isSmooth: boolean, material: ThreeMaterial | undefined) => {
       if (mesh.faces.length === 0) return;
-      objects.push({ name, mesh, transform, smooth: isSmooth || note !== null, ...(note ?? {}), material: material ? options.material(material) : null, group, ...(skin ? { skinKey: skin.armatureKey } : {}) });
+      objects.push({ name, mesh, transform, smooth: isSmooth || note !== null, ...(note ?? {}), material: material ? options.material(material) : null, group, ...part, ...(skin ? { skinKey: skin.armatureKey } : {}) });
     };
 
     if (byMaterial.size <= 1) {

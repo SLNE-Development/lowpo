@@ -1019,6 +1019,10 @@ export interface ImportedScene {
     material: number | null;
     /** Index into `groups`, or null at top level. */
     group: number | null;
+    /** Only inside the readers (io/mergeParts.ts): pieces of one mesh of the file, split by material, have the same number. */
+    part?: number;
+    /** With `part`: `group` only stands for the node that holds the pieces. */
+    partGroup?: true;
     /** Default: visible. */
     visible?: boolean;
     /** Default: none. A boolean modifier's `targetId` names the `key` of another object in `objects`. */
@@ -1078,9 +1082,13 @@ export const importHierarchies = ['auto', 'objects', 'groups'] as const;
 export type ImportHierarchy = (typeof importHierarchies)[number];
 
 /** Implemented by src/io, registered at startup. */
+/** What a mesh with several materials becomes: an object per material (`split`), or one object with materials per face (`faces`). */
+export const importMaterials = ['split', 'faces'] as const;
+export type ImportMaterials = (typeof importMaterials)[number];
+
 export interface ImportService {
   /** Parses a file. Throws an Error with a clear English message if it cannot be read. */
-  import(file: { format: Exclude<ImportFormat, 'lowpo'>; name: string; base64?: string; text?: string; hierarchy?: ImportHierarchy }): Promise<ImportedScene>;
+  import(file: { format: Exclude<ImportFormat, 'lowpo'>; name: string; base64?: string; text?: string; hierarchy?: ImportHierarchy; materials?: ImportMaterials }): Promise<ImportedScene>;
 }
 
 /** One point of a brush stroke: texture coordinates (v up, 0..1) and optional pen pressure (0..1, default 1). */

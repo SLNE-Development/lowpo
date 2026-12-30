@@ -347,6 +347,7 @@ export function parseObj(text: string, fallbackName: string): ImportedScene {
 
   const scene: ImportedScene = { objects: [], groups: [], materials: [], textures: [], warnings };
   const materialIndex = new Map<string, number>();
+  const objectIndex = new Map<string, number>();
   for (const p of parts.values()) {
     if (p.faces.length === 0) continue;
     let material: number | null = null;
@@ -355,8 +356,10 @@ export function parseObj(text: string, fallbackName: string): ImportedScene {
       materialIndex.set(p.material, material);
     }
     const mesh: PolyMesh = p.hasUvs ? { positions: p.positions, faces: p.faces, uvs: p.uvs } : { positions: p.positions, faces: p.faces };
+    if (!objectIndex.has(p.name)) objectIndex.set(p.name, objectIndex.size);
     scene.objects.push({
       name: p.name,
+      part: objectIndex.get(p.name)!,
       mesh,
       transform: { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] },
       smooth: p.smooth,

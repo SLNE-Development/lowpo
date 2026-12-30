@@ -9,6 +9,7 @@ import { commandsById } from '../core/commands';
 import { defaultMaterial } from '../core/materials';
 import { extrudeFaces } from '../core/mesh/ops/extrude';
 import { carried } from '../core/mesh/ops/types';
+import { isClosedManifold, volume } from '../core/modifiers/testing';
 import { parseProject, serializeProject } from '../core/project';
 import { createDoc } from '../core/state';
 import type { DocState, Material, Services } from '../core/types';
@@ -71,6 +72,71 @@ describe('materials per face', () => {
     const scene = await services.importer!.import({ format, name: 'x', ...(format === 'obj' ? { text: file.text ?? file.data } : { base64: file.base64 ?? file.data }) });
     expect(scene.materials.map((m) => m.name).sort()).toEqual(['blue', 'red']);
     expect(scene.objects.reduce((n, o) => n + o.mesh.faces.length, 0)).toBe(6);
+  });
+
+  it.each(['obj', 'glb'] as const)('comes back from %s as one object with materials: "faces"', async (format) => {
+    for (const smooth of [false, true]) {
+      const state = painted({ smooth });
+      const doc = headless(state);
+      const file = (await run(doc, 'export.file', { format })) as { text?: string; base64?: string };
+      const target = headless(stateOf([]));
+      await run(target, 'import.file', { format, name: `x.${format}`, materials: 'faces', ...(file.text ? { text: file.text } : { base64: file.base64 }) });
+      const objects = Object.values(target.state.objects);
+      expect(objects).toHaveLength(1);
+      const [box] = objects;
+      expect(box.name).toBe('box');
+      expect(box.smooth).toBe(smooth);
+      expect(box.empty).toBeUndefined();
+      expect(target.state.groups).toEqual({});
+      // Welded back to the closed box.
+      expect(box.mesh.positions).toHaveLength(24);
+      expect(isClosedManifold(box.mesh)).toBe(true);
+      expect(volume(box.mesh)).toBeCloseTo(8, 5);
+      const names = box.mesh.faces.map((_, f) => target.state.materials[(box.mesh.faceMaterials?.[f] ?? box.materialId)!].name);
+      expect(names.filter((n) => n === 'blue')).toHaveLength(2);
+      expect(names.filter((n) => n === 'red')).toHaveLength(4);
+    }
+  });
+
+  it('joins the primitives of foreign glTF files, with nodes as objects or groups', async () => {
+    const bin = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0]);
+    const json = {
+      asset: { version: '2.0' },
+      buffers: [{ byteLength: bin.byteLength, uri: `data:application/octet-stream;base64,${Buffer.from(bin.buffer).toString('base64')}` }],
+      bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 36 }, { buffer: 0, byteOffset: 36, byteLength: 36 }],
+      accessors: [0, 1].map((bufferView) => ({ bufferView, componentType: 5126, count: 3, type: 'VEC3', min: [0, 0, 0], max: [1, 1, 0] })),
+      materials: [{ name: 'A' }, { name: 'B' }],
+      meshes: [{ primitives: [0, 1].map((i) => ({ attributes: { POSITION: i }, material: i })) }],
+      nodes: [{ name: 'Table', translation: [5, 0, 0], mesh: 0, children: [1] }, { name: 'Cup', translation: [0, 1, 0], mesh: 0 }],
+      scenes: [{ nodes: [0] }],
+      scene: 0,
+    };
+    const read = (hierarchy: 'objects' | 'groups', materials?: 'faces') => services.importer!.import({ format: 'gltf', name: 'x', text: JSON.stringify(json), hierarchy, materials });
+    const objects = (await read('objects', 'faces')).objects;
+    expect(objects.map((o) => [o.name, o.mesh.faces.length, o.mesh.positions.length / 3, o.empty, o.transform.position])).toEqual([
+      ['Table', 2, 4, undefined, [5, 0, 0]],
+      ['Cup', 2, 4, undefined, [5, 1, 0]],
+    ]);
+    expect(objects[1].parentKey).toBe(objects[0].key);
+    expect(objects[0].mesh.faceMaterials).toEqual([null, '1']);
+    expect(objects.some((o) => 'part' in o || 'partGroup' in o)).toBe(false);
+    const grouped = await read('groups', 'faces');
+    expect(grouped.objects.map((o) => [o.name, o.mesh.faces.length])).toEqual([['Table', 2], ['Cup', 2]]);
+    const split = await read('objects');
+    expect(split.objects).toHaveLength(6);
+    expect(split.objects.some((o) => 'part' in o)).toBe(false);
+  });
+
+  it('is read from one OBJ object with several usemtl, faces without a material included', async () => {
+    const text = 'o Mix\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nv 2 0 0\nv 2 1 0\nv 3 0 0\nv 3 1 0\nf 1 2 3 4\nusemtl Steel\nf 2 5 6 3\nusemtl Wood\nf 5 7 8 6\no Other\nf 1 2 3 4\n';
+    const batch = memoryBatch({ 'C:/m/b.obj': text });
+    const { state } = await loadModel({ ...services, batch }, 'C:/m/b.obj', 'faces');
+    const mix = Object.values(state.objects).find((o) => o.name === 'Mix')!;
+    expect(Object.keys(state.objects)).toHaveLength(2);
+    expect(mix.materialId).toBeNull();
+    expect(mix.mesh.positions).toHaveLength(24);
+    expect(mix.mesh.faceMaterials!.map((id) => id && state.materials[id].name)).toEqual([null, 'Steel', 'Wood']);
+    expect(Object.keys((await loadModel({ ...services, batch }, 'C:/m/b.obj')).state.objects)).toHaveLength(4);
   });
 
   it('is handled by the material commands', async () => {

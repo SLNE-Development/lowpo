@@ -25,7 +25,7 @@ const PYTHON_CANDIDATES: [&str; 3] = ["python", "python3", "py"];
 
 /// Time limits of the frontend tools that can take longer than the usual 30 s: (tool names, limit).
 /// Add a tool here when it works on whole scenes, many pictures or many files. Anything not listed gets `CALL_TIMEOUT`.
-const TOOL_LIMITS: [(&[&str], Duration); 3] = [
+const TOOL_LIMITS: [(&[&str], Duration); 4] = [
   // The calls of a transaction are never withdrawn (a batch sends them the same way): see `bridge::UNLIMITED`.
   (&["history_begin_transaction", "history_commit_transaction", "history_rollback_transaction"], crate::bridge::UNLIMITED),
   (
@@ -58,11 +58,16 @@ const TOOL_LIMITS: [(&[&str], Duration); 3] = [
       "export_file",
       "export_gltf",
       "import_file",
+      "image_capture",
+      "image_turntable",
+      "image_flicker_test",
     ],
     tools::FILE_TIMEOUT,
   ),
   // Baking and converting whole folders of models run for minutes on dense scenes.
   (&["bake_ao", "bake_normal", "document_convert_models"], Duration::from_secs(600)),
+  // Pictures of many files.
+  (&["image_contact_sheet", "image_findings"], Duration::from_secs(1800)),
 ];
 
 /// How long an MCP call of a frontend tool may take.
@@ -403,6 +408,7 @@ mod tests {
     assert_eq!(frontend_timeout("scene_add_primitive"), CALL_TIMEOUT);
     assert!(frontend_timeout("bake_ao") > tools::FILE_TIMEOUT);
     assert!(frontend_timeout("document_convert_models") > tools::FILE_TIMEOUT);
+    assert!(frontend_timeout("image_contact_sheet") > tools::FILE_TIMEOUT);
     assert_eq!(frontend_timeout("uv_unwrap"), tools::FILE_TIMEOUT);
     // Computed in the call inside scripts and transactions.
     assert_eq!(frontend_timeout("skin_auto_weights"), tools::FILE_TIMEOUT);

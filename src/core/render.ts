@@ -251,6 +251,8 @@ export interface RenderJob {
   hideIds: readonly string[];
   /** Distance of the sharp plane for depth of field, in meters. */
   focusDistance: number;
+  /** Faces are seen from their front only, as a game with one-sided materials draws them. */
+  oneSided?: boolean;
   /**
    * A render the user is watching in the render dialog: it gives way (is cancelled) when another
    * render is asked for, where other renders wait their turn.

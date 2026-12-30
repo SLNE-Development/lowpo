@@ -45,7 +45,9 @@ export async function composeSheet(request: ComposeRequest): Promise<string> {
       context.fillStyle = TEXT;
       context.font = font;
       context.textBaseline = 'middle';
-      context.fillText(fit(context, tile.label, tile.tile.width - 12), tile.tile.x + 6, tile.tile.y + request.labelHeight / 2);
+      const lines = tile.label.split('\n');
+      const row = request.labelHeight / lines.length;
+      lines.forEach((line, i) => context.fillText(fit(context, line, tile.tile.width - 12), tile.tile.x + 6, tile.tile.y + row * (i + 0.5)));
     }
     if (tile.annotations?.length) {
       context.save();

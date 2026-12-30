@@ -169,6 +169,7 @@ interface Prepared {
   materials: DocState['materials'];
   textures: DocState['textures'];
   hidden: string;
+  oneSided: boolean;
   built: ThreeScene;
   transmissiveBounces: number;
   bounds: Box3;
@@ -236,10 +237,10 @@ export class RenderSession {
   }
 
   /** The three.js scene for the document, built once per document state and set of hidden objects. */
-  private async prepare(state: DocState, hideIds: readonly string[], control: RenderControl): Promise<Prepared> {
+  private async prepare(state: DocState, hideIds: readonly string[], oneSided: boolean, control: RenderControl): Promise<Prepared> {
     const hidden = [...hideIds].sort().join('\n');
     const p = this.prepared;
-    if (p && p.objects === state.objects && p.order === state.order && p.materials === state.materials && p.textures === state.textures && p.hidden === hidden) return p;
+    if (p && p.objects === state.objects && p.order === state.order && p.materials === state.materials && p.textures === state.textures && p.hidden === hidden && p.oneSided === oneSided) return p;
     this.dropScene();
     const hide = new Set(hideIds);
     const items = collectItems(
@@ -251,7 +252,7 @@ export class RenderSession {
     const built = await buildThreeScene(state, items, {
       v: 'up',
       emissive: 'intensity',
-      doubleSided: true,
+      doubleSided: !oneSided,
       groups: false,
       // The path tracer reads the MikkTSpace tangents of normal-mapped objects, as the viewport does.
       tangents: true,
@@ -263,7 +264,7 @@ export class RenderSession {
       },
     });
     const bounds = new Box3().setFromObject(built.scene);
-    this.prepared = { objects: state.objects, order: state.order, materials: state.materials, textures: state.textures, hidden, built, transmissiveBounces: transmissiveBouncesFor(items), bounds, sphere: bounds.getBoundingSphere(new Sphere()), ground: null, loaded: null };
+    this.prepared = { objects: state.objects, order: state.order, materials: state.materials, textures: state.textures, hidden, oneSided, built, transmissiveBounces: transmissiveBouncesFor(items), bounds, sphere: bounds.getBoundingSphere(new Sphere()), ground: null, loaded: null };
     return this.prepared;
   }
 
@@ -355,7 +356,7 @@ export class RenderSession {
     await tick();
     check();
 
-    const p = await this.prepare(state, job.hideIds, control);
+    const p = await this.prepare(state, job.hideIds, job.oneSided === true, control);
     check();
     this.syncGround(p, settings.ground);
     const scene = p.built.scene;

@@ -13,7 +13,7 @@ import { initModifiers } from '../modifiers/evaluate';
 import { pictureCamera } from '../playhead';
 import { REFS_HINT, resolveGroupId, resolveObjectIds } from '../refs';
 import { activeDoc } from '../state';
-import { shadings, viewPresets, type DocState, type ScreenshotCamera, type ScreenshotOptions, type ScreenshotView, type ViewDocument, type ViewportService } from '../types';
+import { cullings, shadings, viewPresets, type Culling, type DocState, type ScreenshotCamera, type ScreenshotOptions, type ScreenshotView, type ViewDocument, type ViewportService } from '../types';
 import { defineCommand, vec3, type CommandContext } from './registry';
 
 const num = z.number().finite();
@@ -54,6 +54,9 @@ function joinPath(folder: string, name: string): string {
 // ---------------------------------------------------------------------------------------------------------
 // view.screenshot extensions
 
+export const CULLING_HINT =
+  'How the back of faces is shown: none = like the front (editor look), back = not at all, as in a game with one-sided materials (whatever doubleSided of a material says), red = in red, to find faces that are turned the wrong way.';
+
 /** Parameters view.screenshot gets from here (spread into its schema). */
 export const screenshotExtensionParams = {
   frames: z
@@ -89,6 +92,7 @@ type ShotParams = {
   hideIds?: string[];
   onlyIds?: string[];
   shading?: (typeof shadings)[number];
+  culling?: Culling;
   xray: boolean;
   frame?: number;
   useAnimationCamera?: boolean;
@@ -156,6 +160,7 @@ export async function contactSheetScreenshot(ctx: CommandContext, p: ShotParams)
         hideIds: refs(p.hideIds),
         onlyIds: refs(p.onlyIds),
         shading: p.shading,
+        culling: p.culling,
         xray: p.xray,
         offscreen: true,
       };
@@ -184,7 +189,7 @@ export async function contactSheetScreenshot(ctx: CommandContext, p: ShotParams)
 const areaSchema = z.object({ min: z.tuple([num, num]), max: z.tuple([num, num]) });
 
 /** Renders shots into one or more sheets; returns the PNGs. */
-async function renderSheets(ctx: CommandContext, doc: ViewDocument, shots: SurveyShot[], tileWidth: number, tileHeight: number, perSheet: number, columns: number | undefined, annotate: boolean, shading: (typeof shadings)[number] | undefined) {
+async function renderSheets(ctx: CommandContext, doc: ViewDocument, shots: SurveyShot[], tileWidth: number, tileHeight: number, perSheet: number, columns: number | undefined, annotate: boolean, shading: (typeof shadings)[number] | undefined, culling: Culling | undefined) {
   const service = agent(ctx);
   const sheets: { base64: string; width: number; height: number; labels: string[] }[] = [];
   for (const part of chunk(shots, perSheet)) {
@@ -196,7 +201,7 @@ async function renderSheets(ctx: CommandContext, doc: ViewDocument, shots: Surve
       const groupIds = shot.groupId ? objectsInGroup(doc.state, shot.groupId) : null;
       const state = groupIds ? { ...doc.state, selection: groupIds, activeId: null, edit: null } : { ...doc.state, selection: [], activeId: null, edit: null };
       const picture = await viewport(ctx).screenshot(
-        { width: image.width, height: image.height, view: 'current', camera: shot.camera, fit: false, shading, xray: false, offscreen: true },
+        { width: image.width, height: image.height, view: 'current', camera: shot.camera, fit: false, shading, culling, xray: false, offscreen: true },
         { id: doc.id, state },
       );
       tiles.push({ base64: picture.base64, tile, image, label: shot.label, annotations: annotate ? annotations(state, shot.camera, image, []) : undefined });
@@ -231,6 +236,7 @@ export const agentViewCommands = [
       perSheet: z.number().int().min(1).max(MAX_CONTACT_TILES).default(16),
       columns: z.number().int().min(1).max(MAX_CONTACT_TILES).optional(),
       shading: z.enum(shadings).optional(),
+      culling: z.enum(cullings).optional().describe(CULLING_HINT),
       annotate: z.boolean().default(false),
       saveTo: z.string().min(1).optional().describe('Folder to write the sheets into (absolute path).'),
     }),
@@ -259,8 +265,8 @@ export const agentViewCommands = [
         if (shots.groups.length > 400) throw new Error(`${shots.groups.length / 2} groups are too many for one call (at most 200); pass groupIds.`);
       }
       if (shots.aerial.length + shots.groups.length === 0) throw new Error('Nothing to survey: no aerial grid and no groups');
-      const aerialSheets = await renderSheets(ctx, doc, shots.aerial, p.tileWidth, p.tileHeight, p.perSheet, p.columns, p.annotate, p.shading);
-      const groupSheets = await renderSheets(ctx, doc, shots.groups, p.tileWidth, p.tileHeight, p.perSheet, p.columns, p.annotate, p.shading);
+      const aerialSheets = await renderSheets(ctx, doc, shots.aerial, p.tileWidth, p.tileHeight, p.perSheet, p.columns, p.annotate, p.shading, p.culling);
+      const groupSheets = await renderSheets(ctx, doc, shots.groups, p.tileWidth, p.tileHeight, p.perSheet, p.columns, p.annotate, p.shading, p.culling);
       const named = [...aerialSheets.map((s, i) => ({ ...s, file: `survey-aerial-${i + 1}.png`, kind: 'aerial' })), ...groupSheets.map((s, i) => ({ ...s, file: `survey-groups-${i + 1}.png`, kind: 'groups' }))];
       const paths: string[] = [];
       if (p.saveTo) {

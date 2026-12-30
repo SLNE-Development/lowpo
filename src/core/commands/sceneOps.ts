@@ -13,6 +13,7 @@ import { mapTrack } from '../parentKeys';
 import { itemTransform } from '../instances/model';
 import { newUvFaces } from '../mesh/attributes';
 import { checkMesh } from '../mesh/check';
+import { cleanFaces } from '../mesh/cleanFaces';
 import { flipFaces } from '../mesh/ops/flip';
 import { carried } from '../mesh/ops/types';
 import { meshStats, polyMeshSchema } from '../mesh/polymesh';
@@ -613,7 +614,8 @@ export const sceneOpsCommands = [
       'With `apply` true (default) the result is baked into the base mesh of the object (as modifier.apply does: the boolean acts on the base mesh, before any other modifiers of the object) ' +
       'and the target object is deleted (the cutter never appears) unless `keepTarget` is true. The baked mesh is triangulated; it keeps the marked edges of both shapes and, if the object has UVs, the UVs of both. Faces of a shape without UVs are listed as `newUvFaces`. Not allowed while the object is in edit mode, or if the object is a placed asset or instance set (the target may be one). ' +
       'With `apply` false a non-destructive boolean modifier is added instead and the target (or the cutter, which then becomes a real object) is hidden; the result contains `modifierId` and `targetId`. ' +
-      'Both meshes must be closed manifolds (watertight, no open edges). If the operation fails or the result would be empty, the command fails with the reason and the document is NOT changed. ' +
+      'Both meshes must be closed manifolds (watertight, no open edges), else the error names the open places; `openMeshes` "close" works with open meshes too: holes get lids for the operation, which are removed again, and an open surface (terrain, a single wall) is cut like cloth. ' +
+      '`cleanup` true (only with `apply`) tidies the result: slivers removed and coplanar triangles joined to polygons again (see mesh.clean_faces). If the operation fails or the result would be empty, the command fails with the reason and the document is NOT changed. ' +
       'Afterwards the object is the selection and the active object. Returns objectId, name, mesh statistics of the result, world `bounds` and `removed` (ids of deleted objects). One undo step.',
     params: z.object({
       objectId: z.string().optional().describe('The object that is modified (id or name). Default: the active object.'),
@@ -631,6 +633,8 @@ export const sceneOpsCommands = [
         .describe('A temporary primitive in WORLD space to use instead of targetId.'),
       apply: z.boolean().default(true).describe('true: bake the result; false: add a boolean modifier and hide the target.'),
       keepTarget: z.boolean().default(false).describe('With apply: keep the target object (or keep the cutter as a new object) instead of removing it.'),
+      openMeshes: z.enum(['error', 'close']).default('error').describe('What to do when a mesh has holes or open edges.'),
+      cleanup: z.boolean().default(false).describe('With apply: remove slivers and join coplanar faces of the result.'),
     }),
     async run(ctx, p) {
       if ((p.targetId === undefined) === (p.cutter === undefined)) throw new Error('Give exactly one of targetId or cutter');
@@ -669,7 +673,8 @@ export const sceneOpsCommands = [
         if (targetId === id) throw new Error('An object cannot be its own boolean target');
         target = state.objects[targetId];
       }
-      const modifier: Modifier = { id: newId(), enabled: true, type: 'boolean', operation: p.operation, targetId: target.id };
+      const modifier: Modifier = { id: newId(), enabled: true, type: 'boolean', operation: p.operation, targetId: target.id, ...(p.openMeshes === 'close' ? { openMeshes: 'close' as const } : {}) };
+      if (p.cleanup && !p.apply) throw new Error('cleanup is only used with apply: true');
       const fail = (reason: string) => new Error(`Boolean ${p.operation} failed: ${reason}. The document was not changed.`);
 
       let next: DocState;
@@ -683,6 +688,7 @@ export const sceneOpsCommands = [
           throw fail(error instanceof Error ? error.message.replace(/\.$/, '') : String(error));
         }
         if (mesh.faces.length === 0) throw fail('the result is empty (nothing of the object would remain)');
+        if (p.cleanup) mesh = cleanFaces(mesh).mesh;
         const objects = { ...state.objects, [id]: { ...object, mesh } };
         let order = state.order;
         if (isCutter && p.keepTarget) {

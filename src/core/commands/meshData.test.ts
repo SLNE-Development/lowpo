@@ -265,6 +265,57 @@ const rows: Row[] = [
     steps: 3,
   },
   {
+    command: 'mesh.assign_material', sameUvs: true,
+    apply: async (id) => {
+      await run('material.create', { name: 'Rot' });
+      return on('mesh.assign_material', () => ({ ids: [id], select: { faces: [0] }, materialId: 'Rot' }))(id);
+    },
+    seams: 2, sharp: 2, steps: 2,
+  },
+  { command: 'mesh.save_selection', sameUvs: true, apply: on('mesh.save_selection', (objectId) => ({ objectId, name: 'vorn', select: { faces: [0] } })), seams: 2, sharp: 2 },
+  {
+    command: 'mesh.delete_selection', sameUvs: true,
+    apply: async (id) => {
+      await run('mesh.save_selection', { objectId: id, name: 'vorn', select: { faces: [0] } });
+      return on('mesh.delete_selection', (objectId) => ({ objectId, names: ['vorn'] }))(id);
+    },
+    seams: 2, sharp: 2, steps: 2,
+  },
+  { command: 'mesh.edit', carries: true, apply: on('mesh.edit', (objectId) => ({ objectId, select: { faces: [4] }, operations: [{ op: 'inset', thickness: 0.2 }, { op: 'extrude', distance: 0.5 }] })), seams: 2, sharp: 2 },
+  {
+    command: 'mesh.clean_faces', carries: true, linear: true,
+    note: 'a face cut in two',
+    apply: async (id) => {
+      await edit('vertex', [4, 6], 'mesh.connect')(id);
+      await run('edit.exit');
+      return on('mesh.clean_faces', () => ({ ids: [id] }))(id);
+    },
+    seams: 2, sharp: 2, steps: 2,
+  },
+  {
+    command: 'scene.join', sameUvs: true,
+    apply: async (id) => {
+      const other = await otherCube();
+      return on('scene.join', () => ({ ids: [id, other] }))(id);
+    },
+    seams: 4, sharp: 4, steps: 3,
+  },
+  {
+    command: 'scene.separate', carries: true, linear: true,
+    // The seam between the top and the front goes with both.
+    apply: on('scene.separate', (objectId) => ({ objectId, by: 'selection', select: { faces: [4] } })),
+    seams: 2, sharp: 2,
+  },
+  {
+    command: 'scene.union_hull', carries: true, allNew: true, linear: true,
+    apply: async (id) => {
+      const other = await crossingCube();
+      return on('scene.union_hull', () => ({ ids: [id, other], cleanup: false }))(id);
+    },
+    // As scene.boolean.
+    seams: 4, sharp: 3, steps: 3,
+  },
+  {
     command: 'scene.apply_transform', sameCorners: true,
     note: 'mirroring',
     apply: async (id) => {
@@ -414,6 +465,7 @@ const others = ids(`
   material.replace material.list
   mesh.select mesh.select_all mesh.select_none mesh.select_invert mesh.select_linked mesh.select_more
   mesh.select_less mesh.select_loop mesh.select_ring mesh.select_by mesh.get_elements
+  mesh.find_elements mesh.list_selections
   modifier.add modifier.update modifier.remove modifier.move
   paint.create_texture paint.add_layer paint.remove_layer paint.move_layer paint.update_layer paint.merge_down
   paint.flatten paint.stroke paint.fill paint.list_layers paint.pixel_stroke paint.pixel_fill paint.shape

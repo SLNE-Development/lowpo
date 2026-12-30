@@ -68,7 +68,10 @@ export function withLids(mesh: PolyMesh): { mesh: PolyMesh; lidArea: number } {
   return { mesh: marked(closed, LID, lids), lidArea: lids.reduce((sum, f) => sum + faceArea(closed, faces[f]), 0) };
 }
 
-const surfaceArea = (mesh: PolyMesh): number => mesh.faces.reduce((sum, face) => sum + faceArea(mesh, face), 0);
+/** A mesh from `withLids` whose lids are to stay. */
+export const withoutLidMark = (mesh: PolyMesh): PolyMesh => withoutMark(mesh, LID);
+
+const surfaceArea =(mesh: PolyMesh): number => mesh.faces.reduce((sum, face) => sum + faceArea(mesh, face), 0);
 
 /** The mesh without the faces marked `name` (or, with `keep`, only those), and without the mark. */
 function sorted(mesh: PolyMesh, name: string, keep: boolean): PolyMesh {

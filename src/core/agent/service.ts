@@ -34,6 +34,7 @@ export interface ComposeTile {
   base64: string | null;
   tile: PixelRect;
   image: PixelRect;
+  /** Lines are separated by \n and share the caption strip. */
   label: string;
   annotations?: readonly SheetAnnotation[];
   lines?: readonly SheetLine[];

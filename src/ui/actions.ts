@@ -7,7 +7,7 @@ import { commandsById } from '../core/commands';
 import { commandAllowedIn, FREE_ONLY, MINECRAFT_ONLY } from '../core/formats';
 import { primitiveTypes } from '../core/mesh/primitives';
 import type { SkipCode } from '../core/textureLibrary';
-import { elementModes, shadings, tools, viewPresets, workspaces, type DocFormat, type ExportFormat, type ViewPreset } from '../core/types';
+import { cullings, elementModes, shadings, tools, viewPresets, workspaces, type DocFormat, type ExportFormat, type ViewPreset } from '../core/types';
 import { getT, type Dictionary } from '../i18n';
 import { groupSelection, newEmptyGroup, ungroupSelection } from './groupActions';
 import { activeFormat } from './format';
@@ -415,6 +415,15 @@ export const actions: readonly Action[] = [
       return execute('view.set_shading', { shading: next });
     },
   }),
+  ...cullings.map((culling) =>
+    action({
+      id: `culling.${culling}`,
+      title: (t) => t.workbench.culling.action(t.workbench.culling.modes[culling]),
+      group: 'view',
+      command: 'view.set_culling',
+      run: () => execute('view.set_culling', { culling }),
+    }),
+  ),
   ...viewPresets.map((preset) =>
     action({
       id: `view.${preset}`,

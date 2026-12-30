@@ -6,6 +6,7 @@ import type { JobService } from './jobs';
 import type { UpdateService } from './update';
 import type { AgentToolsService } from './agent/service';
 import type { BatchService } from './batch/service';
+import type { SnapshotService } from './capture/service';
 import type { MinecraftAssetsService } from './minecraftAssets';
 import type { ModelFileService } from './modelFiles';
 import type { PixelOp, TextureTransform } from './pixelOps';
@@ -741,6 +742,13 @@ export type Workspace = (typeof workspaces)[number];
 export const shadings = ['solid', 'wireframe', 'material'] as const;
 export type Shading = (typeof shadings)[number];
 
+/**
+ * How the back of a face is shown. `none`: like its front (the editor's normal look). `back`: not at all, as a game
+ * with one-sided materials draws it. `red`: in red, so that faces turned the wrong way stand out.
+ */
+export const cullings = ['none', 'back', 'red'] as const;
+export type Culling = (typeof cullings)[number];
+
 export const tools = ['select', 'move', 'rotate', 'scale'] as const;
 export type Tool = (typeof tools)[number];
 
@@ -756,6 +764,8 @@ export interface AppState {
   readonly activeDocId: string;
   readonly workspace: Workspace;
   readonly shading: Shading;
+  /** How the viewport shows the back of faces (view.set_culling); absent = 'none'. */
+  readonly culling?: Culling;
   readonly tool: Tool;
   /** What the viewport draws with (core/studio.ts); absent = the editor look ('viewport'). */
   readonly renderer?: ViewportRenderer;
@@ -796,6 +806,8 @@ export interface ScreenshotOptions {
   onlyIds?: readonly string[];
   /** Shading for this screenshot (default: the viewport's). */
   shading?: Shading;
+  /** How the back of faces is shown in this screenshot (default: as in the viewport). */
+  culling?: Culling;
   /** Surfaces semi-transparent with all edges drawn, so that hidden parts show through. */
   xray?: boolean;
   /**
@@ -1136,6 +1148,8 @@ export interface Services {
   meshWorker?: MeshWorkerService | null;
   /** Model files on disk for commands that work on many of them without opening tabs (src/batch; core/batch/testing.ts in tests). */
   batch?: BatchService | null;
+  /** Pictures of any document state, open or not, without the viewport (src/snapshots; core/capture/service.ts). */
+  snapshots?: SnapshotService | null;
   /** Set where a command's later steps need its result and a rollback must take it back (scripts, transactions): automatic weights are computed in the call, whatever `autoWeights` is. */
   synchronousJobs?: boolean;
 }

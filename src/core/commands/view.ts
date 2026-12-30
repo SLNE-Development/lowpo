@@ -6,8 +6,8 @@ import { REFS_HINT, resolveObjectIds } from '../refs';
 import { MAX_SHEET_VIEWS, PRESET_DIRECTIONS_HINT } from '../screenshotViews';
 import { activeDoc } from '../state';
 import { withWorkspace } from '../workspace';
-import { shadings, tools, viewPresets, workspaces, type ViewDocument } from '../types';
-import { contactSheetScreenshot, SCREENSHOT_EXTENSIONS_HINT, screenshotExtensionParams, wantsContactSheet } from './agentView';
+import { cullings, shadings, tools, viewPresets, workspaces, type ViewDocument } from '../types';
+import { contactSheetScreenshot, CULLING_HINT, SCREENSHOT_EXTENSIONS_HINT, screenshotExtensionParams, wantsContactSheet } from './agentView';
 import { defineCommand, vec3, type CommandContext } from './registry';
 import { DOCUMENT_ID_HINT, requireOpenDocument } from './targeting';
 
@@ -115,6 +115,7 @@ export const viewCommands = [
       'SEVERAL VIEWS IN ONE IMAGE: "views" takes up to 9 entries (presets, "current", or { position, target, fov? }) and returns one contact sheet, e.g. ["front","right","top","iso"] as a 2 x 2 grid (2 views: 2 x 1, 5-6: 3 x 2, 7-9: 3 x 3; filled row by row). Each tile is rendered at its own size and has a caption with the view name, where the camera is and which world axes point right and up in it; width/height are the size of the whole sheet. One view often hides a mistake (a long arm seen end-on looks like a dot), so prefer a sheet to check a model. ' +
       'LOOKING INSIDE: "hideIds" leaves objects out of the picture, "onlyIds" shows nothing but the given objects, "xray" draws every surface semi-transparent with its border and crease edges as lines, so parts behind and inside others show through. ' +
       '"shading" overrides the viewport shading for this picture (solid = neutral clay, wireframe = all edges, material = PBR materials and textures). ' +
+      '"culling": "back" leaves out the backs of faces as a game does (a face turned the wrong way is a hole), "red" paints them red. ' +
       '"fit": true frames all objects the picture shows (keeping the viewing direction of "current" / a given camera); a list of objects frames just those. Presets always frame: the objects in "fit" if given, else everything shown. ' +
       PRESET_DIRECTIONS_HINT +
       ' ANIMATION: ' +
@@ -143,6 +144,7 @@ export const viewCommands = [
         hideIds: z.array(z.string()).max(10000).optional().describe(`Objects left out of this picture only: ${REFS_HINT}.`),
         onlyIds: z.array(z.string()).min(1).max(10000).optional().describe(`Show only these objects in this picture: ${REFS_HINT}. Objects hidden in the document stay hidden.`),
         shading: z.enum(shadings).optional().describe('Shading for this picture only; default: the current viewport shading'),
+        culling: z.enum(cullings).optional().describe(`${CULLING_HINT} Default: as in the viewport (view_set_culling).`),
         xray: z.boolean().default(false).describe('Semi-transparent surfaces with edge lines, so that enclosed and occluded parts show through'),
         frame: z.number().min(0).max(MAX_KEY_FRAME).optional().describe('Animation frame to show (fractional allowed). Default: the static pose, no animation.'),
         useAnimationCamera: z.boolean().optional().describe('Look through the animated camera at "frame". Default: true when "frame" is given, the document has camera keys and neither "view", "camera" nor "views" is given.'),

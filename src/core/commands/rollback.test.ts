@@ -345,10 +345,10 @@ describe('a failed command does not take back what was written after it', () => 
 });
 
 describe('a concurrent command', () => {
-  it('is only render.image, which records no history', () => {
+  it('records no history', () => {
     const concurrent = commands.filter((c) => c.concurrent);
-    expect(concurrent.map((c) => c.id)).toEqual(['render.image']);
-    expect(concurrent[0].history).toBe(false);
+    expect(concurrent.map((c) => c.id)).toContain('render.image');
+    expect(concurrent.filter((c) => c.history !== false).map((c) => c.id)).toEqual([]);
   });
 
   it('does not undo what others changed while it ran and failed', async () => {

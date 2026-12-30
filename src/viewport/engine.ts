@@ -1714,7 +1714,8 @@ export class ViewportEngine {
       // The UV checker and the paint look belong to what the user does in their own tab; a document
       // drawn apart from the scene on screen is drawn as the modeling workspace shows it.
       const workspace = apart ? 'modeling' : app.workspace;
-      return shading === app.shading && workspace === app.workspace ? app : { ...app, shading, workspace };
+      const culling = opts.culling ?? app.culling;
+      return shading === app.shading && workspace === app.workspace && culling === app.culling ? app : { ...app, shading, workspace, culling };
     };
   }
 
@@ -1787,6 +1788,8 @@ export class ViewportEngine {
         if (show) shown.push(entry);
       }
       if (opts.xray) scene.applyXray(shown, undo);
+      // The scene on screen shares materials with this one and is not synced while something is dragged.
+      if (background) undo.push(() => scene.setCulling(useApp.getState().culling));
 
       const fitIds = typeof opts.fit === 'boolean' ? [] : opts.fit;
       // What presets and `fit` frame: the corners of the objects' boxes.

@@ -461,6 +461,7 @@ pub fn native_tools() -> Vec<NativeTool> {
           "quality": { "type": "string", "enum": ["render", "studio"], "description": "render (default): path traced. studio: drawn by the real-time studio renderer in well under a second (sun shadows, sky light, AO, fog, bloom) with the document's studio settings; samples, maxSeconds, bounces and denoise do not apply." },
           "preset": { "type": "string", "enum": ["draft", "standard", "high"], "description": "Studio quality only: draft, standard or high. Default: the document's studio preset." },
           "studio": { "type": "object", "description": "Studio quality only: studio settings for this picture only (see render_set_studio), e.g. { fogDistance: 500, clouds: 0.4 }." },
+          "culling": { "type": "string", "enum": ["none", "back"], "description": "back: the backs of faces are left out, as a game with one-sided materials draws them, so faces turned the wrong way show as holes (both qualities). Default: none, seen from both sides." },
           "documentId": document_id_schema()
         },
         "additionalProperties": false
@@ -1311,10 +1312,10 @@ async fn material_import<F: Frontend>(frontend: &F, args: &Value) -> Result<Valu
 }
 
 const STUDIO_PRESETS: [&str; 3] = ["draft", "standard", "high"];
-const RENDER_PARAMS: [&str; 24] = [
+const RENDER_PARAMS: [&str; 25] = [
   "path", "returnImage", "width", "height", "samples", "maxSeconds", "view", "camera", "fit", "hideIds", "focusOn",
   "format", "environment", "sun", "background", "ground", "depthOfField", "output", "documentId",
-  "frame", "useAnimationCamera", "quality", "preset", "studio",
+  "frame", "useAnimationCamera", "quality", "preset", "studio", "culling",
 ];
 /// Longest sampling time `render.image` accepts, in seconds.
 const RENDER_MAX_SECONDS: f64 = 600.0;

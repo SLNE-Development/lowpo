@@ -1,6 +1,11 @@
 import type { workbenchDe } from './workbench.de';
 
 export const workbenchEn: typeof workbenchDe = {
+  culling: {
+    menu: 'Back Faces',
+    modes: { none: 'Like Front Faces', back: 'Hide (as in the Game)', red: 'Colour Red' },
+    action: (mode: string) => `Back Faces: ${mode}`,
+  },
   theme: 'Colour theme',
   darkTheme: 'While the system is dark',
   lightTheme: 'While the system is light',

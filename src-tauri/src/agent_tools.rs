@@ -62,6 +62,9 @@ const TOOL_LIMITS: [(&[&str], Duration); 4] = [
       "files_search",
       "files_similar",
       "files_stale_exports",
+      "image_capture",
+      "image_turntable",
+      "image_flicker_test",
     ],
     tools::FILE_TIMEOUT,
   ),
@@ -69,6 +72,8 @@ const TOOL_LIMITS: [(&[&str], Duration); 4] = [
   (&["bake_ao", "bake_normal", "document_convert_models"], Duration::from_secs(600)),
   // Whole folders of files, called to wait for the end (they can also run as a job).
   (&["files_run", "files_export", "files_index"], Duration::from_secs(3600)),
+  // Pictures of many files.
+  (&["image_contact_sheet", "image_findings"], Duration::from_secs(1800)),
 ];
 
 /// How long an MCP call of a frontend tool may take.
@@ -477,6 +482,7 @@ mod tests {
     assert_eq!(frontend_timeout("scene_add_primitive"), CALL_TIMEOUT);
     assert!(frontend_timeout("bake_ao") > tools::FILE_TIMEOUT);
     assert!(frontend_timeout("document_convert_models") > tools::FILE_TIMEOUT);
+    assert!(frontend_timeout("image_contact_sheet") > tools::FILE_TIMEOUT);
     assert_eq!(frontend_timeout("uv_unwrap"), tools::FILE_TIMEOUT);
     // Computed in the call inside scripts and transactions.
     assert_eq!(frontend_timeout("skin_auto_weights"), tools::FILE_TIMEOUT);

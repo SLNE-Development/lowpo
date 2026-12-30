@@ -121,6 +121,7 @@ export const renderCommands = [
         output: renderSettingsPatchShape.output.describe('Further output settings for this picture: bounces, denoise, toneMapping, exposure, quality (width, height, samples, maxSeconds and format can also be given here).'),
         frame: z.number().min(0).max(MAX_KEY_FRAME).optional().describe('Animation frame to render (fractional allowed). Default: the static pose, no animation.'),
         useAnimationCamera: z.boolean().optional().describe('Look through the animated camera at "frame". Default: true when "frame" is given, the document has camera keys and neither "view" nor "camera" is given.'),
+        culling: z.enum(['none', 'back']).default('none').describe('back: the backs of faces are left out, as a game with one-sided materials draws them (whatever doubleSided of a material says), so faces turned the wrong way show as holes. none (default): surfaces are seen from both sides.'),
         interactive: z.boolean().default(false).describe('Used by the render dialog: such a render is cancelled when another render is asked for. Leave it out.'),
         quality: z.enum(['render', 'studio']).default('render').describe('"render" (default): path traced as described. "studio": drawn by the real-time studio renderer instead (sun shadows, sky light, AO, fog, bloom; well under a second), with the studio settings of the document (render_set_studio); samples, maxSeconds, bounces and denoise do not apply.'),
         preset: z.enum(studioPresets).optional().describe('Studio quality only: draft, standard or high instead of the document\'s preset.'),
@@ -196,6 +197,7 @@ export const renderCommands = [
             camera: { position: camera.position, target: camera.target, fov: camera.fov },
             hideIds,
             shading: 'material',
+            culling: p.culling,
             offscreen: true,
             studio: { settings: look },
             imageType: `image/${settings.output.format}`,
@@ -218,7 +220,7 @@ export const renderCommands = [
         };
       }
       if (!renderer) throw new Error('The renderer is not ready yet');
-      const { mimeType, base64, ...info } = await renderer.render(state, { settings, camera, hideIds, focusDistance, interactive: p.interactive });
+      const { mimeType, base64, ...info } = await renderer.render(state, { settings, camera, hideIds, focusDistance, interactive: p.interactive, ...(p.culling === 'back' ? { oneSided: true } : {}) });
       return {
         image: { mimeType, base64 },
         ...info,

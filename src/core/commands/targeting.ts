@@ -31,7 +31,7 @@ export function documentTargeting(commandId: string): DocumentTargeting {
   // A transaction spans whatever documents the batch writes to: ending it must not fail because the batch's own target was closed.
   if (TRANSACTION_COMMAND.test(commandId)) return 'ignored';
   // The tool and the shading are settings of the whole app: what they change is what the user sees.
-  if (commandId === 'view.set_tool' || commandId === 'view.set_shading') return 'visible-only';
+  if (commandId === 'view.set_tool' || commandId === 'view.set_shading' || commandId === 'view.set_culling') return 'visible-only';
   if (commandId === 'app.get_state') return 'as-param';
   if (commandId.startsWith('document.') || commandId.startsWith('preferences.') || commandId.startsWith('app.')) return 'ignored';
   if (commandId.startsWith('job.') || commandId.startsWith('jobs.')) return 'ignored';
@@ -119,7 +119,9 @@ export function runCommandOn(def: AnyCommand, ctx: CommandContext, rawParams: un
             `${def.id} changes a setting of the whole app (what the user sees in the visible document), but documentId "${documentId}" (${JSON.stringify(doc.name)}) is not the visible document. ` +
               (def.id === 'view.set_shading'
                 ? 'To see that document in another shading, pass "shading" to view_screenshot: it applies to that picture only.'
-                : 'Tools only matter for working with the mouse; there is nothing to set for a document in the background.') +
+                : def.id === 'view.set_culling'
+                  ? 'To see that document with other culling, pass "culling" to view_screenshot: it applies to that picture only.'
+                  : 'Tools only matter for working with the mouse; there is nothing to set for a document in the background.') +
               ' To change the setting for the user, call it without documentId.',
           );
         }

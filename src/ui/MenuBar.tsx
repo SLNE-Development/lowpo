@@ -5,7 +5,7 @@ import { createContext, useContext, type ReactNode } from 'react';
 import { selectActiveDoc, useApp } from '../app/store';
 import { primitiveTypes } from '../core/mesh/primitives';
 import { anglePresets } from '../core/preview';
-import { elementModes, shadings, viewPresets } from '../core/types';
+import { cullings, elementModes, shadings, viewPresets } from '../core/types';
 import { useT } from '../i18n';
 import { shortcutLabel } from './actions';
 import { useIsMinecraft } from './format';
@@ -166,6 +166,7 @@ function MeshMenu() {
 
 function ViewItems() {
   const shading = useApp((s) => s.shading);
+  const culling = useApp((s) => s.culling ?? 'none');
   const minecraft = useIsMinecraft();
   const t = useT();
   return (
@@ -179,6 +180,13 @@ function ViewItems() {
         </Menu.RadioGroup>
       </Menu.Group>
       <ActionItem id="shading.cycle" title={t.menu.nextShading} />
+      <Submenu title={t.workbench.culling.menu}>
+        <Menu.RadioGroup value={culling}>
+          {cullings.map((c) => (
+            <RadioActionItem key={c} id={`culling.${c}`} value={c} title={t.workbench.culling.modes[c]} />
+          ))}
+        </Menu.RadioGroup>
+      </Submenu>
       <MenuSeparator />
       <Menu.Group>
         <MenuLabel>{t.menu.viewDirection}</MenuLabel>

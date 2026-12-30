@@ -4,7 +4,8 @@ import type { Finding } from './checks';
 
 export type AgentEvent =
   | { type: 'sync'; command: string; groupName: string | null; added: number; changed: number; unchanged: number; removed: number }
-  | { type: 'gallery'; title: string; images: { label: string; base64?: string; path?: string }[] }
+  /** `quiet`: kept for "Open gallery", but it does not open by itself. */
+  | { type: 'gallery'; title: string; images: { label: string; base64?: string; path?: string }[]; quiet?: boolean }
   | { type: 'check'; documentId: string; findings: Finding[]; total: number; rules: string[] }
   | { type: 'script-log'; level: 'log' | 'warn' | 'error'; text: string }
   | { type: 'script-done'; ok: boolean; message: string };

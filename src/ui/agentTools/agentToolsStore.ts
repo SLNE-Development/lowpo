@@ -68,8 +68,8 @@ export function appendConsole(...lines: ConsoleLine[]): void {
   useAgentToolsUi.setState((s) => ({ lines: [...s.lines, ...lines].slice(-MAX_LINES) }));
 }
 
-export function showGallery(title: string, images: GalleryImage[]): void {
-  useAgentToolsUi.setState({ galleryOpen: true, galleryTitle: title, images });
+export function showGallery(title: string, images: GalleryImage[], open = true): void {
+  useAgentToolsUi.setState({ ...(open ? { galleryOpen: true } : {}), galleryTitle: title, images });
 }
 
 /** Stores the findings of a scene check together with the document they were found in. */

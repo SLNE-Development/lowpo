@@ -43,7 +43,7 @@ describe('material.bake_atlas', () => {
     await editor.run('material.assign', { ids: [c], materialId: plain });
     await editor.run('uv.unwrap', { objectId: a, method: 'box' });
     await editor.run('uv.project_world', { ids: [b], metersPerTile: 0.5 });
-    editor.editMesh(a, (mesh) => ({ ...mesh, faceMaterials: mesh.faces.map((_, f) => (f === 2 ? plain : null)) }));
+    editor.editMesh(a, (mesh) => ({ ...mesh, seams: [[0, 1]], sharp: [[1, 2]], faceMaterials: mesh.faces.map((_, f) => (f === 2 ? plain : null)) }));
 
     const points = [[1, 1.13, 1, 1.21], [5, 1.1, 1.03, 1.37], [1, 6.1, 2.2, 1], [1, 2.3, 1.07, 8]]; // off the borders between texels
     const before = editor.state();
@@ -62,6 +62,7 @@ describe('material.bake_atlas', () => {
       expect(object(id).mesh.uvs!.flat().every((x) => x >= 0 && x <= 1)).toBe(true);
       expect(object(id).mesh.positions).toEqual(before.objects[id].mesh.positions);
     }
+    expect(object(a).mesh).toMatchObject({ seams: [[0, 1]], sharp: [[1, 2]] });
     let i = 0;
     for (const id of [a, b]) {
       for (const f of [0, 1, 3, 4, 5]) {

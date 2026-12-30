@@ -58,11 +58,34 @@ const TOOL_LIMITS: [(&[&str], Duration); 3] = [
       "export_file",
       "export_gltf",
       "import_file",
+      "uv_density_map",
+      "uv_set_density",
+      "scene_add_decal",
+      "texture_check_tiling",
     ],
     tools::FILE_TIMEOUT,
   ),
   // Baking and converting whole folders of models run for minutes on dense scenes.
-  (&["bake_ao", "bake_normal", "document_convert_models"], Duration::from_secs(600)),
+  (
+    &[
+      "bake_ao",
+      "bake_normal",
+      "document_convert_models",
+      "bake_transfer",
+      "bake_proxy",
+      "bake_wear",
+      "bake_batch",
+      "colors_bake_ao",
+      "material_bake_atlas",
+      "material_make_palette",
+      "materials_library_apply",
+      "materials_library_save",
+      "materials_overview",
+      "materials_replace_in_files",
+      "texture_generate_pattern",
+    ],
+    Duration::from_secs(600),
+  ),
 ];
 
 /// How long an MCP call of a frontend tool may take.

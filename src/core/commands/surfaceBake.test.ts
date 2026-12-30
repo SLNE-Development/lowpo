@@ -173,11 +173,13 @@ describe('bake.wear', () => {
     const m = await material([id], { name: 'Stripes', baseColor: '#ffffff' });
     await editor.run('material.update', { id: m, maps: { baseColor: texture.id } });
     await editor.run('uv.project_world', { ids: [id], metersPerTile: 1 });
+    editor.editMesh(id, (mesh) => ({ ...mesh, seams: [[0, 1]], sharp: [[1, 2]] }));
     const front = faceTowards(id, [0, 0, 1]);
     const weights = [5, 3, 1, 2];
     const old = await at(id, front, weights);
     const result = await editor.run('bake.wear', { targetId: id, edges: 0, dirt: 0, size: 256 });
     expect(result.unwrapped).toBe(true);
+    expect(object(id).mesh).toMatchObject({ seams: [[0, 1]], sharp: [[1, 2]] });
     expect(object(id).mesh.uvs!.flat().every((x) => x >= 0 && x <= 1)).toBe(true);
     expect((await at(id, front, weights)).slice(0, 3)).toEqual(old.slice(0, 3));
   });

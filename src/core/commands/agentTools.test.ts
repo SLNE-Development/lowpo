@@ -31,8 +31,8 @@ const agent: AgentToolsService = {
   python: {
     info: async () => ({ available: true, executable: 'python', version: 'Python 3.12' }),
     async run(_request, onLine) {
-      onLine('{"tool": "scene_add_primitive", "params": {"type": "cube", "name": "Py"}}');
-      onLine('hello from python');
+      onLine('{"tool": "scene_add_primitive", "params": {"type": "cube", "name": "Py"}}', () => {});
+      onLine('hello from python', () => {});
       return { exitCode: 0, stderr: '', timedOut: false };
     },
   },

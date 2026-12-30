@@ -7,7 +7,7 @@ import type { FromWorker, ToWorker } from './scriptWorker';
 // Tauri sends none with scripts. The dev server still serves it as a file; there is no policy there anyway.
 import ScriptWorker from './scriptWorker?worker&inline';
 
-export function runJsInWorker(code: string, args: unknown, handler: ScriptHandler, timeoutMs: number): Promise<unknown> {
+export function runJsInWorker(code: string, args: unknown, handler: ScriptHandler, timeoutMs: number, name?: string): Promise<unknown> {
   const worker = new ScriptWorker();
   const send = (message: ToWorker) => worker.postMessage(message);
   return new Promise<unknown>((resolve, reject) => {
@@ -42,7 +42,7 @@ export function runJsInWorker(code: string, args: unknown, handler: ScriptHandle
           break;
       }
     };
-    send({ type: 'run', code, args });
+    send({ type: 'run', code, args, name });
   });
 }
 

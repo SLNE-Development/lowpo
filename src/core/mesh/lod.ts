@@ -2,6 +2,7 @@
 //
 // All meshes are simplified together, in one run that leaves a level behind at every goal: the triangles go where they are
 // needed most, and what lies against another object stays there.
+import { Bvh } from '../../bake/bvh';
 import type { Mat } from '../modifiers/boolean';
 import { bakeMatrix } from '../placement';
 import { determinant } from '../transformMath';
@@ -299,6 +300,37 @@ function bySize(parts: readonly Part[], minPart: number): Leave {
   };
 }
 
+const cornerOf = (p: ArrayLike<number>, triangles: readonly number[], t: number, c: number): Vec3 => {
+  const v = triangles[t * 3 + c] * 3;
+  return [p[v], p[v + 1], p[v + 2]];
+};
+
+/** The normal of a triangle, twice as long as its area. */
+function normalOf(p: ArrayLike<number>, triangles: readonly number[], t: number): Vec3 {
+  const [a, b, c] = [cornerOf(p, triangles, t, 0), cornerOf(p, triangles, t, 1), cornerOf(p, triangles, t, 2)];
+  const [ux, uy, uz, vx, vy, vz] = [b[0] - a[0], b[1] - a[1], b[2] - a[2], c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+  return [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
+}
+
+const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+
+/** Points between the corners of the largest of these triangles, their middles and those of their edges, with the unit normal. */
+function insidePoints(p: ArrayLike<number>, triangles: readonly number[], list: readonly number[]): { normal: Vec3; points: Vec3[] }[] {
+  const largest = list
+    .map((t) => {
+      const normal = normalOf(p, triangles, t);
+      return { t, normal, area: Math.hypot(...normal) };
+    })
+    .filter(({ area }) => area > 0)
+    .sort((x, y) => y.area - x.area || x.t - y.t)
+    .slice(0, COVER_POINTS / 4);
+  return largest.map(({ t, normal, area }) => {
+    const [a, b, c] = [cornerOf(p, triangles, t, 0), cornerOf(p, triangles, t, 1), cornerOf(p, triangles, t, 2)];
+    const mean = (...points: Vec3[]): Vec3 => [0, 1, 2].map((i) => points.reduce((sum, q) => sum + q[i], 0) / points.length) as Vec3;
+    return { normal: [normal[0] / area, normal[1] / area, normal[2] / area], points: [mean(a, b, c), mean(a, b), mean(b, c), mean(c, a)] };
+  });
+}
+
 /**
  * Leaves out what is smaller than the detail that is lost anyway, and parts whose place other parts of the same material
  * take (strands of straw, planks behind planks): they vanish as a whole instead of turning into splinters. What a part that
@@ -313,6 +345,20 @@ function leaver(joint: PolyMesh, parts: readonly Part[], shown: readonly (string
   const present = new Uint8Array(parts.length).fill(1);
   const owed = new Float64Array(parts.length);
   const surface = parts.length > 1 ? new NearestSurface(p, triangles) : null;
+  let byPart: number[][] | null = null;
+  const trianglesOf = (n: number) => {
+    if (!byPart) {
+      byPart = parts.map(() => []);
+      for (let t = 0; t < faceOf.length; t++) byPart[partOf[faceOf[t]]].push(t);
+    }
+    return byPart[n];
+  };
+  let rays: Bvh | null = null;
+  /** Whether what lies in front of the point is the inside of a surface, so that nobody sees the point. */
+  const enclosed = ([x, y, z]: Vec3, normal: Vec3, offset: number) => {
+    rays ??= new Bvh(Float32Array.from(triangles.flatMap((v) => [p[v * 3], p[v * 3 + 1], p[v * 3 + 2]])));
+    return rays.closest(x, y, z, ...normal, offset, Infinity) && dot(normalOf(p, triangles, rays.hitTriangle), normal) > 0;
+  };
   return (allowance) => {
     const gone: number[] = [];
     for (const n of order) {
@@ -329,13 +375,24 @@ function leaver(joint: PolyMesh, parts: readonly Part[], shown: readonly (string
       const supports = new Set<number>();
       let far = 0;
       const step = Math.max(1, vertices.length / COVER_POINTS);
+      const covers = (x: number, y: number, z: number, normal?: Vec3) => {
+        const stands = (t: number) => partOf[faceOf[t]] !== n && present[partOf[faceOf[t]]] === 1 && shown[faceOf[t]] === own && (!normal || dot(normalOf(p, triangles, t), normal) > 0);
+        if (!surface.find(x, y, z, limit, stands)) return false;
+        far = Math.max(far, surface.distance);
+        supports.add(partOf[faceOf[surface.triangle]]);
+        return true;
+      };
       let covered = faces.every((f) => shown[f] === own);
       for (let i = 0; covered && i < vertices.length; i += step) {
         const v = vertices[Math.floor(i)];
-        covered = surface.find(p[v * 3], p[v * 3 + 1], p[v * 3 + 2], limit, (t) => partOf[faceOf[t]] !== n && present[partOf[faceOf[t]]] === 1 && shown[faceOf[t]] === own);
-        if (!covered) break;
-        far = Math.max(far, surface.distance);
-        supports.add(partOf[faceOf[surface.triangle]]);
+        covered = covers(p[v * 3], p[v * 3 + 1], p[v * 3 + 2]);
+      }
+      // The rim alone says nothing: the bottom of a hull touches its sides all around and still closes a hole. Nor does a
+      // surface that looks the other way: the inside of a pane or a roof does not replace its outside.
+      if (covered) {
+        covered = insidePoints(p, triangles, trianglesOf(n)).every(({ normal, points }) =>
+          points.every((point) => covers(...point, normal) || (covers(...point) && enclosed(point, normal, size * 1e-4))),
+        );
       }
       if (!covered) continue;
       present[n] = 0;

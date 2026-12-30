@@ -86,6 +86,22 @@ describe('buildLods', () => {
     expect(all.meshes.every((m) => m !== null)).toBe(true);
   });
 
+  it('keeps a bottom whose rim lies on the sides', () => {
+    const box = boxMesh([4, 1, 2]);
+    const hull = { ...box, faces: box.faces.slice(0, 5) };
+    const bottom: PolyMesh = { positions: box.positions.slice(), faces: [box.faces[5]] };
+    const [level] = buildLods([source(hull, 'a'), source(bottom, 'a'), source(sphere(), 'b', [0, 3, 0])], [{ ratio: 0.3 }], 6);
+    expect(level.meshes[1]).not.toBeNull();
+    expect(level.droppedParts).toBe(0);
+  });
+
+  it('keeps both sides of a thin pane made of two sheets', () => {
+    const front: PolyMesh = { positions: [-1, -1, 0.005, 1, -1, 0.005, 1, 1, 0.005, -1, 1, 0.005], faces: [[0, 1, 2, 3]] };
+    const back: PolyMesh = { positions: front.positions.map((v, i) => (i % 3 === 2 ? -v : v)), faces: [[3, 2, 1, 0]] };
+    const [level] = buildLods([source(front, 'glass'), source(back, 'glass'), source(sphere(), 'b', [0, 3, 0])], [{ ratio: 0.3 }], 6);
+    expect(level.meshes.every((m) => m !== null)).toBe(true);
+  });
+
   it('gives the meshes back in the space of their object, mirrored or turned', () => {
     const [level] = buildLods([source(sphere(), 'a', [5, 1, 2], [-2, 1, 0.5], [30, 40, 50]), source(sphere(), 'b', [-5, 0, 0])], [{ ratio: 0.2 }], 14);
     for (const m of level.meshes) expect(deviation(sphere(), m!).max).toBeLessThan(0.05);

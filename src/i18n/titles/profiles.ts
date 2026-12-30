@@ -1,2 +1,27 @@
 /** English titles of the commands of core/commands/profiles.ts (spread into `commandTitles`). */
-export const profilesTitles: Record<string, string> = {};
+export const profilesTitles: Record<string, string> = {
+  'scene.add_sweep': 'Add profile along a path',
+  'scene.add_lathe': 'Add turned shape',
+  'scene.add_loft': 'Connect cross-sections',
+  'scene.add_extrusion': 'Add extruded outline',
+  'curve.add': 'Add curve',
+  'curve.update': 'Change curve',
+  'curve.get': 'Read curve',
+  'curve.points': 'Points along a curve',
+  'curve.convert': 'Convert curve',
+  'build.wall': 'Build wall',
+  'build.room': 'Build room',
+  'build.window': 'Build window',
+  'build.door': 'Build door',
+  'build.frame': 'Build door frame',
+  'build.roof': 'Build roof',
+  'build.stairs': 'Build stairs',
+  'build.fence': 'Build fence',
+  'build.shelf': 'Build shelf',
+  'build.wheel': 'Build wheel',
+  'generator.register': 'Register generator',
+  'generator.unregister': 'Remove generator',
+  'generator.list': 'List all generators',
+  'generator.run': 'Run generator',
+  'generator.preview': 'Preview generator',
+};

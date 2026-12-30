@@ -4,8 +4,9 @@ import { eulerMatrix, matrixEuler, type Mat3 } from '../transformMath';
 import { own } from '../state';
 import type { Armature, Bone, DocState, SceneObject, Vec3 } from '../types';
 
-/** An object without geometry that the viewport draws as a marker: an empty or an armature. */
-export const isMarker = (obj: Pick<SceneObject, 'empty' | 'armature'>): boolean => obj.empty !== undefined || obj.armature !== undefined;
+/** An object without geometry that the viewport draws as a marker: an empty, an armature or a curve that is only a path. */
+export const isMarker = (obj: Pick<SceneObject, 'empty' | 'armature' | 'curve'>): boolean =>
+  obj.empty !== undefined || obj.armature !== undefined || (obj.curve !== undefined && obj.curve.surface === undefined);
 
 /** The armature of an object that is one, or an error that says what it is instead. */
 export function requireArmature(state: DocState, id: string): SceneObject & { readonly armature: Armature } {

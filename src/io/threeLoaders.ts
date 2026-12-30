@@ -9,7 +9,7 @@ import { FileError, toBase64 } from './bytes';
 import { readFbxNotes } from './fbxNotes';
 import { notedName, readsObjects, walkObjects } from './gltfHierarchy';
 import { imageSize, sniffImage } from './imageInfo';
-import type { ReadBeside } from './mtl';
+import { linearToSrgb } from './scene';
 import { convertTree } from './threeImport';
 
 // PLY has a parser of its own: three's loader cannot keep its polygons.
@@ -63,7 +63,7 @@ const noImages = new NoImages();
  * and anchors (`hierarchy` as for glTF) and the exact values and all maps of their materials; `beside` reads the images
  * next to such a file.
  */
-export async function readFbx(bytes: Uint8Array<ArrayBuffer>, name: string, hierarchy: ImportHierarchy = 'auto', beside?: ReadBeside): Promise<ImportedScene> {
+export async function readFbx(bytes: Uint8Array<ArrayBuffer>, name: string, hierarchy: ImportHierarchy = 'auto', beside?: (name: string) => Promise<Uint8Array | null>): Promise<ImportedScene> {
   const warnings: string[] = [];
   const external = new Set<string>();
   const manager = new LoadingManager();
@@ -227,6 +227,13 @@ export async function readFbx(bytes: Uint8Array<ArrayBuffer>, name: string, hier
     const def = notes?.json.nodes[indexOf(node) ?? -1];
     return notedName(def) || def?.name || node.name;
   };
+  if (notes) {
+    // Lowpo writes vertex colours linear, the loader takes them for sRGB.
+    const geometries = new Set<BufferGeometry>();
+    root.traverse((node) => (node as Mesh).isMesh && geometries.add((node as Mesh).geometry));
+    for (const { attributes } of geometries) if (attributes.color) attributes.color.array.set(Array.from(attributes.color.array, linearToSrgb));
+    if (notes.colorAlpha) warnings.push('The alpha of the vertex colours in the FBX file was not imported');
+  }
   // The loader hands back a single top node as the root; then it is a child of `scene`, which is no node of the file.
   const tree = notes
     ? convertTree(indexOf(root) === undefined ? root : scene, { ...options, name: nameOf }, readsObjects(notes.json, hierarchy) ? walkObjects(notes.json, indexOf) : undefined)

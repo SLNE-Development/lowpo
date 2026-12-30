@@ -115,18 +115,22 @@ describe('registration', () => {
     expect(new Set(ids).size).toBe(ids.length);
     expect(ids.filter((id) => id.startsWith('material.')).sort()).toEqual([
       'material.assign',
+      'material.bake_atlas',
       'material.create',
       'material.delete',
       'material.duplicate',
       'material.import',
       'material.list',
+      'material.make_palette',
       'material.replace',
       'material.update',
     ]);
     expect(ids.filter((id) => id.startsWith('texture.')).sort()).toEqual([
       'texture.add',
       'texture.add_from_library',
+      'texture.check_tiling',
       'texture.export',
+      'texture.generate_pattern',
       'texture.get',
       'texture.link',
       'texture.list',

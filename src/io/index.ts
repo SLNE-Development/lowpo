@@ -11,7 +11,6 @@ import { hasLinkedEmpties } from './gltfNodes';
 import { writeGlb, writeGltf } from './gltfWrite';
 import { browserImageOps, type ImageOps } from './imageOps';
 import { mergeParts } from './mergeParts';
-import { mtlNameOf, readMtl } from './mtl';
 import { fileStem } from './names';
 import { objAnchors, parseObj, writeObj } from './obj';
 import { collectItems } from './scene';
@@ -39,6 +38,7 @@ export function createExporter(ops: ImageOps = browserImageOps): ExportService {
       if (!scene && format !== 'json') {
         const warning = animationNotWritten(source, format);
         if (warning) warnings.push(warning);
+        if (format !== 'ply' && items.some((item) => item.mesh.colors)) warnings.push(`Vertex colours were not written: ${format.toUpperCase()} has none (glb, gltf, fbx and ply do)`);
       }
       // glTF does not allow empty lists, and an empty file of another format helps nobody. A Java model may have no elements.
       // Only glTF and FBX have empties; alone, without a parent or children, they are no reason for a file.
@@ -73,7 +73,7 @@ export function createExporter(ops: ImageOps = browserImageOps): ExportService {
 
 export function createImporter(ops: ImageOps = browserImageOps): ImportService {
   return {
-    async import({ format, name, base64, text, hierarchy, materials = 'split', beside }) {
+    async import({ format, name, base64, text, hierarchy, materials = 'split', files, beside }) {
       const stem = fileStem(name) || 'Import';
       // Loaders throw all kinds of things on malformed files; callers get one clear sentence.
       const guarded = async (read: () => ImportedScene | Promise<ImportedScene>): Promise<ImportedScene> => {
@@ -85,14 +85,7 @@ export function createImporter(ops: ImageOps = browserImageOps): ImportService {
           throw new Error(`The ${format.toUpperCase()} file could not be read (it may be damaged or not a ${format.toUpperCase()} file): ${message}`);
         }
       };
-      if (format === 'obj') {
-        return guarded(async () => {
-          const obj = text ?? new TextDecoder().decode(fromBase64(base64 ?? ''));
-          const mtlName = beside ? mtlNameOf(obj) : null;
-          const mtl = mtlName ? await beside!(mtlName) : null;
-          return parseObj(obj, stem, mtl && (await readMtl(new TextDecoder().decode(mtl), beside!)));
-        });
-      }
+      if (format === 'obj') return guarded(() => parseObj(text ?? new TextDecoder().decode(fromBase64(base64 ?? '')), stem, files));
       const bytes = base64 !== undefined ? fromBase64(base64) : new TextEncoder().encode(text ?? '');
       if (bytes.length === 0) throw new FileError('The file is empty');
       switch (format) {

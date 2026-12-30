@@ -7,6 +7,9 @@ export const studioDe = {
     kind: 'Modell',
     generate: 'Erzeugen',
     reset: 'Zurücksetzen',
+    preview: 'Vorschau',
+    addFile: 'Generator-Datei hinzufügen',
+    removeFile: 'Entfernen',
     generated: (n: number) => `${n} Objekte erzeugt`,
     kinds: { einfamilienhaus: 'Einfamilienhaus', mehrfamilienhaus: 'Mehrfamilienhaus', kirche: 'Kirche', auto: 'Auto' },
     params: {

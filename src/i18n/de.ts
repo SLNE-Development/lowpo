@@ -6,6 +6,7 @@ import { agentToolsDe } from './agentTools';
 import { clipsDe } from './clips.de';
 import { modifierFieldsDe, modifierNamesDe } from './modifierFields';
 import { parentingDe } from './parenting.de';
+import { morePrimitiveParamsDe, morePrimitivesDe } from './profiles.de';
 import { rigDe } from './rig.de';
 import { shortcutsDe } from './shortcuts.de';
 import { studioDe } from './studio.de';
@@ -298,6 +299,7 @@ export const de = {
     cone: 'Kegel',
     torus: 'Torus',
     arc: 'Bogen',
+    ...morePrimitivesDe,
   },
 
   /** Generated shapes that are not primitives. */
@@ -677,6 +679,7 @@ export const de = {
       bold: 'Fett',
       italic: 'Kursiv',
       text: 'Text',
+      ...morePrimitiveParamsDe,
     },
     /** Names of enum values, by value. */
     values: {

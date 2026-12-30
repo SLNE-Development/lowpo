@@ -16,6 +16,8 @@ export interface FbxNotes {
   images: ReadonlyMap<number, { name: string; file: string; bytes: Uint8Array | null }>;
   bones: number;
   clips: number;
+  /** Some vertex colour is not opaque; three's loader reads r, g and b only. */
+  colorAlpha: boolean;
 }
 
 const stringOf = (value: FbxValue | undefined): string => (value?.type === 'S' ? value.value : '');
@@ -49,6 +51,7 @@ export function readFbxNotes(bytes: Uint8Array): FbxNotes | null {
   const images = new Map<number, { name: string; file: string; bytes: Uint8Array | null }>();
   const joints: number[] = [];
   let clips = 0;
+  let colorAlpha = false;
   for (const record of records.find((r) => r.name === 'Objects')?.children ?? []) {
     const id = record.props[0];
     if (id?.type !== 'L') continue;
@@ -62,10 +65,13 @@ export function readFbxNotes(bytes: Uint8Array): FbxNotes | null {
     } else if (record.name === 'Video') {
       const content = childOf(record, 'Content')?.props[0];
       images.set(id.value, { name: nameOf(record), file: stringOf(childOf(record, 'RelativeFilename')?.props[0]), bytes: content?.type === 'R' && content.value.length > 0 ? content.value : null });
+    } else if (record.name === 'Geometry') {
+      const colors = childOf(childOf(record, 'LayerElementColor'), 'Colors')?.props[0]?.value;
+      if (colors instanceof Float64Array) for (let i = 3; i < colors.length; i += 4) colorAlpha ||= colors[i] < 1;
     } else if (record.name === 'AnimationStack') {
       clips++;
     }
   }
   const json: Json = { asset: { extras: { lowpo: { hierarchy: file?.hierarchy === true } } }, nodes, ...(joints.length > 0 ? { skins: [{ joints }] } : {}) };
-  return { json, nodeOf, materials, images, bones: joints.length, clips };
+  return { json, nodeOf, materials, images, bones: joints.length, clips, colorAlpha };
 }

@@ -29,6 +29,11 @@ export interface PolyMesh {
    * (length = 2 * faces[f].length), v pointing up. Absent = the mesh has not been unwrapped.
    */
   readonly uvs?: readonly (readonly number[])[];
+  /**
+   * Optional vertex colours per face corner (core/mesh/cornerColors.ts): r, g, b, a for every corner of `faces[f]`, linear,
+   * 0..1. They multiply the material's base colour. Absent = white.
+   */
+  readonly colors?: readonly (readonly number[])[];
   /** Marked edges: [low, high] vertex pairs, sorted and unique; absent when there are none. */
   readonly seams?: readonly Edge[];
   readonly sharp?: readonly Edge[];
@@ -90,6 +95,15 @@ export interface Texture {
    * played in order. Written as the texture's `.png.mcmeta` on export.
    */
   readonly animation?: TextureAnimation;
+  /** Named areas of a trim sheet or atlas (uv.trim_*), in the order they were defined. */
+  readonly regions?: readonly TextureRegion[];
+}
+
+/** A named rectangle of a texture. */
+export interface TextureRegion {
+  readonly name: string;
+  /** Pixels from the TOP left corner of the image: x, y, width, height. */
+  readonly rect: readonly [number, number, number, number];
 }
 
 /** Playback of a flipbook texture, as Minecraft's `.mcmeta` "animation" section. */
@@ -373,10 +387,58 @@ export interface SceneObject {
   readonly empty?: EmptyDisplay;
   /** Present on armatures (core/rig): objects without geometry (`mesh` has no faces) that hold bones. Free documents only. */
   readonly armature?: Armature;
+  /**
+   * Present on curve objects (core/curve.ts): `mesh` is derived from it, or has no faces when the curve is only a path.
+   * Editing the mesh by other means drops the curve. Free documents only, never on empties, armatures or placed assets.
+   */
+  readonly curve?: Curve;
   /** Meshes bound to an armature: its deformation is applied after all modifiers (core/rig/skinning.ts). Dropped when the armature object is gone. */
   readonly skin?: { readonly armatureId: string; readonly enabled?: boolean };
   /** Only with `parentId`, an armature: the bone (id) this object is attached to. Dropped when the parent or the bone is gone. */
   readonly parentBone?: string;
+}
+
+export const curveKinds = ['bezier', 'spline', 'poly'] as const;
+
+/** A control point of a curve, in the object's own space. */
+export interface CurvePoint {
+  readonly position: Vec3;
+  /** Bézier handles as offsets from the point; absent = smooth, from the neighbouring points. */
+  readonly in?: Vec3;
+  readonly out?: Vec3;
+  /** Size of the surface here, default 1. */
+  readonly scale?: number;
+  /** Turn of the profile about the curve in degrees, default 0. */
+  readonly tilt?: number;
+}
+
+/** What is built along a curve. */
+export type CurveSurface = (
+  | { readonly type: 'tube'; readonly radius: number; readonly segments: number }
+  | {
+      readonly type: 'profile';
+      /** Filled outlines ([x, y] in meters, x right and y up seen along the curve) ... */
+      readonly shapes?: readonly { readonly outer: readonly (readonly [number, number])[]; readonly holes: readonly (readonly (readonly [number, number])[])[] }[];
+      /** ... or an open line that gives a sheet. */
+      readonly line?: readonly (readonly [number, number])[];
+    }
+) & {
+  /** false = the ends stay open. */
+  readonly caps?: false;
+  /** Texture coordinates of the surface, default 'meters'. */
+  readonly uv?: 'meters' | 'unit' | 'none';
+};
+
+/** An editable curve (core/curve.ts). */
+export interface Curve {
+  /** bezier: with handles; spline: smooth through all points; poly: straight pieces. */
+  readonly kind: (typeof curveKinds)[number];
+  readonly points: readonly CurvePoint[];
+  readonly closed: boolean;
+  /** Pieces per segment between two points. */
+  readonly resolution: number;
+  /** Absent = only a path, without faces. */
+  readonly surface?: CurveSurface;
 }
 
 /** The bones of an armature object and its static pose. */
@@ -387,6 +449,25 @@ export interface Armature {
   readonly pose?: Readonly<Record<string, BonePose>>;
   /** The bone (id) whose horizontal movement is the root motion of a clip with `rootMotion: 'remove'` (a bone without a parent bone). */
   readonly rootBone?: string;
+  /** Saved poses (core/rig/poseLibrary.ts), names unique; absent = none. */
+  readonly poses?: readonly SavedPose[];
+}
+
+/** A pose kept in the document: offsets from rest by bone id, only of the bones it is about (an empty offset = that bone at rest). */
+export interface SavedPose {
+  readonly name: string;
+  readonly tags?: readonly string[];
+  readonly bones: Readonly<Record<string, BonePose>>;
+}
+
+/**
+ * How far a bone may turn away from its rest pose, [lowest, highest] degrees per axis of its own frame: `x` and `z` are the
+ * swing of the bone, `y` the twist about its length (core/rig/limits.ts). An axis that is not named is free.
+ */
+export interface BoneLimits {
+  readonly x?: readonly [number, number];
+  readonly y?: readonly [number, number];
+  readonly z?: readonly [number, number];
 }
 
 /** One bone: its rest pose is a place and a turn in ARMATURE space, the bone points along its local +Y. */
@@ -406,6 +487,8 @@ export interface Bone {
   readonly connected?: boolean;
   /** false = the bone moves nothing (a control or helper bone). Absent = true. */
   readonly deform?: boolean;
+  /** Joint limits; absent = the bone turns freely. Kept by inverse kinematics and checked by pose.check_limits; other commands may go beyond. */
+  readonly limits?: BoneLimits;
 }
 
 /** A pose as offsets from the rest pose, in the bone's own frame: position (m), rotation (Euler XYZ degrees) and scale. */
@@ -1059,6 +1142,8 @@ export interface ImportedScene {
     empty?: EmptyDisplay;
     /** An armature: kept although it has no faces. Its bones have the ids that `mesh.weights` of the objects bound to it use. */
     armature?: Armature;
+    /** The curve `mesh` was made from; one without a surface is kept although it has no faces. */
+    curve?: Curve;
     /** `key` of the armature object that deforms this mesh (`mesh.weights` names the bones of that armature); dropped if it is not part of the scene. */
     skinKey?: string;
     meta?: Readonly<Record<string, MetaValue>>;
@@ -1109,8 +1194,9 @@ export type ImportMaterials = (typeof importMaterials)[number];
 
 export interface ImportService {
   /**
-   * Parses a file. Throws an Error with a clear English message if it cannot be read. `beside` reads a file next to it,
-   * null if there is none: the material library and images of an OBJ, the images of an FBX that Lowpo wrote.
+   * Parses a file. Throws an Error with a clear English message if it cannot be read. `files`: what lies next to an .obj
+   * (core/mtl.ts); without its .mtl the materials come in by name only. `beside` reads an image next to an .fbx that
+   * Lowpo wrote, null if there is none.
    */
   import(file: {
     format: Exclude<ImportFormat, 'lowpo'>;
@@ -1119,6 +1205,7 @@ export interface ImportService {
     text?: string;
     hierarchy?: ImportHierarchy;
     materials?: ImportMaterials;
+    files?: readonly { name: string; base64: string }[];
     beside?: (name: string) => Promise<Uint8Array | null>;
   }): Promise<ImportedScene>;
 }
@@ -1167,6 +1254,10 @@ export interface ImagingService {
   mergeDown(width: number, height: number, lower: PaintLayer, upper: PaintLayer): Promise<string>;
   /** True if every pixel of the texture inside the rectangle (texture pixels, y down) is fully transparent. */
   regionTransparent?(texture: Texture, rect: { x: number; y: number; width: number; height: number }): Promise<boolean>;
+  /** The texture's image as RGBA pixels, row 0 at the top (shared with a cache: read only). */
+  pixels?(texture: Texture): Promise<{ width: number; height: number; pixels: Uint8ClampedArray<ArrayBuffer> }>;
+  /** A PNG (base64) of RGBA pixels. The pixels must not be changed afterwards. */
+  encode?(pixels: Uint8ClampedArray<ArrayBuffer>, width: number, height: number): Promise<string>;
   /** Tangent-space normal map (OpenGL convention) from the image's luminance as height. */
   normalFromHeight(texture: Texture, strength: number, invert: boolean): Promise<string>;
   /**

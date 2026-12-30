@@ -89,6 +89,8 @@ interface Joined {
   normals: number[];
   uvs: number[] | null;
   uvIndex: number[];
+  /** Vertex colours, linear r, g, b, a per corner. */
+  colors: number[] | null;
   /** Material slot per polygon. */
   slots: number[];
   /** Four per vertex, for a skinned mesh. */
@@ -110,7 +112,7 @@ function cornerNormalsOf(item: ExportItem, mesh: PolyMesh): number[][] {
  * weights become one, so a mesh that was cut apart by its materials is whole again; within an item nothing is merged.
  */
 function joinParts(parts: readonly ExportItem[], slots: readonly number[], bake: Matrix4 | null): Joined {
-  const out: Joined = { positions: [], faces: [], normals: [], uvs: parts.some((part) => part.mesh.uvs) ? [] : null, uvIndex: [], slots: [], joints: [], weights: [] };
+  const out: Joined = { positions: [], faces: [], normals: [], uvs: parts.some((part) => part.mesh.uvs) ? [] : null, uvIndex: [], colors: parts.some((part) => part.mesh.colors) ? [] : null, slots: [], joints: [], weights: [] };
   const byPlace = new Map<string, number[]>();
   const uvOf = new Map<string, number>();
   parts.forEach((part, p) => {
@@ -143,6 +145,7 @@ function joinParts(parts: readonly ExportItem[], slots: readonly number[], bake:
       out.faces.push(face.map((v) => remap[v]));
       out.slots.push(slots[p]);
       for (const n of normals[f]) out.normals.push(n);
+      if (out.colors) for (const value of mesh.colors?.[f] ?? face.flatMap(() => [1, 1, 1, 1])) out.colors.push(value);
       if (!out.uvs) return;
       for (let c = 0; c < face.length; c++) {
         const [u, v] = mesh.uvs ? [mesh.uvs[f][c * 2], mesh.uvs[f][c * 2 + 1]] : [0, 0];
@@ -174,8 +177,9 @@ function geometryRecord(id: number, name: string, mesh: Joined): FbxRecord {
     fbx.node('PolygonVertexIndex', [fbx.ints(corners)]),
     element('LayerElementNormal', '', 'ByPolygonVertex', 'Direct', fbx.node('Normals', [fbx.doubles(mesh.normals)])),
     ...(mesh.uvs ? [element('LayerElementUV', 'UVMap', 'ByPolygonVertex', 'IndexToDirect', fbx.node('UV', [fbx.doubles(mesh.uvs)]), fbx.node('UVIndex', [fbx.ints(mesh.uvIndex)]))] : []),
+    ...(mesh.colors ? [element('LayerElementColor', 'Color', 'ByPolygonVertex', 'Direct', fbx.node('Colors', [fbx.doubles(mesh.colors)]))] : []),
     element('LayerElementMaterial', '', several ? 'ByPolygon' : 'AllSame', 'IndexToDirect', fbx.node('Materials', [fbx.ints(several ? mesh.slots : [mesh.slots[0]])])),
-    fbx.node('Layer', [fbx.int(0)], [fbx.node('Version', [fbx.int(100)]), layer('LayerElementNormal'), ...(mesh.uvs ? [layer('LayerElementUV')] : []), layer('LayerElementMaterial')]),
+    fbx.node('Layer', [fbx.int(0)], [fbx.node('Version', [fbx.int(100)]), layer('LayerElementNormal'), ...(mesh.uvs ? [layer('LayerElementUV')] : []), ...(mesh.colors ? [layer('LayerElementColor')] : []), layer('LayerElementMaterial')]),
   ]);
 }
 

@@ -215,6 +215,7 @@ function checkerCanvas(): HTMLCanvasElement {
  */
 export class SurfaceMaterials {
   private readonly textures = new Map<Texture, Decoded>();
+  private colorsOnly: MeshStandardMaterial | null = null;
   private readonly materials = new Map<string, { plain: Variant | null; mapped: Variant | null }>();
   private environment: GpuTexture | null = null;
   private checker: MeshStandardMaterial | null = null;
@@ -273,11 +274,12 @@ export class SurfaceMaterials {
   }
 
   /** The material `obj` is drawn with, or null for the clay. `hasUvs` refers to the rendered (evaluated) mesh. */
-  pick(app: AppState, state: DocState, obj: SceneObject, hasUvs: boolean): MeshStandardMaterial | null {
+  pick(app: AppState, state: DocState, obj: SceneObject, hasUvs: boolean, hasColors = false): MeshStandardMaterial | null {
     if (app.workspace === 'uv') return hasUvs ? this.checkerMaterial() : null;
     if (app.shading !== 'material') return null;
     const material = obj.materialId === null ? undefined : state.materials[obj.materialId];
-    if (!material) return null;
+    // Vertex colours show without a material too, on white.
+    if (!material) return hasColors ? (this.colorsOnly ??= Object.assign(surface(), { vertexColors: true, roughness: 0.8 })) : null;
     return this.material(material, hasUvs ? state.textures : null);
   }
 
@@ -342,7 +344,8 @@ export class SurfaceMaterials {
   private material(source: Material, textures: DocState['textures'] | null): MeshStandardMaterial {
     let entry = this.materials.get(source.id);
     if (!entry) this.materials.set(source.id, (entry = { plain: null, mapped: null }));
-    const variant = (entry[textures ? 'mapped' : 'plain'] ??= { material: surface(), source: null });
+    // Geometry without a colour attribute is drawn as if `vertexColors` were off.
+    const variant = (entry[textures ? 'mapped' : 'plain'] ??= { material: Object.assign(surface(), { vertexColors: true }), source: null });
     const material = variant.material;
     let preview = false;
     if (variant.source !== source) {
@@ -523,6 +526,7 @@ export class SurfaceMaterials {
       entry.mapped?.material.dispose();
     }
     this.materials.clear();
+    this.colorsOnly?.dispose();
     this.textures.forEach((decoded) => this.releaseTexture(decoded));
     this.textures.clear();
     this.faceMaterials.forEach((material) => material.dispose());

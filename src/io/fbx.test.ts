@@ -195,6 +195,25 @@ describe('scenes in FBX files', () => {
     expect(names.sort().join('')).toBe('AAAAAAAAAABB');
   });
 
+  it('keep vertex colours, linear', async () => {
+    await run('scene.add_primitive', { type: 'cube', name: 'Box' });
+    const box = byName('Box');
+    const color = (f: number, c: number) => [f / 8, c / 4, 0.25, 1];
+    patch(box.id, { mesh: { ...box.mesh, colors: box.mesh.faces.map((face, f) => face.flatMap((_, c) => color(f, c))) } });
+    const before = byName('Box').mesh;
+    const { base64 } = await write();
+    const geometry = decodeFbx(fromBase64(base64)).find((r) => r.name === 'Objects')!.children.find((r) => r.name === 'Geometry');
+    const written = childOf(childOf(geometry, 'LayerElementColor'), 'Colors')!.props[0].value as Float64Array;
+    expect([...written]).toEqual(before.colors!.flat());
+    expect((await run('export.file', { format: 'obj' })).warnings).toEqual([expect.stringContaining('Vertex colours were not written')]);
+
+    app = createAppState();
+    const result = await run('import.file', { format: 'fbx', name: 'box.fbx', base64 });
+    expect(result.warnings).toEqual([]);
+    const at = (mesh: typeof before) => mesh.faces.flatMap((face, f) => face.map((v, c) => [...mesh.positions.slice(v * 3, v * 3 + 3), ...mesh.colors![f].slice(c * 4, c * 4 + 4)].map((x) => (Math.round(x * 1000) / 1000 || 0).toFixed(3)).join(' ')));
+    expect(new Set(at(byName('Box').mesh))).toEqual(new Set(at(before)));
+  });
+
   it('hold textures inside or name the files next to them', async () => {
     await run('scene.add_primitive', { type: 'cube', name: 'Kiste' });
     await run('material.create', { name: 'Holz' });

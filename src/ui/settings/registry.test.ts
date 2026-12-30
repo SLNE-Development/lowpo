@@ -56,7 +56,7 @@ describe('the settings registry', () => {
   });
 
   it('exempts only what the user made: every other field has a setting', () => {
-    expect(Object.keys(exemptFields).sort()).toEqual([...keptOnReset].sort());
+    expect(Object.keys(exemptFields).sort()).toEqual([...keptOnReset, 'generatorFiles'].sort());
   });
 
   it('lets the theme editor reach every colour of a theme', () => {

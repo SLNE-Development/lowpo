@@ -20,4 +20,6 @@ export const figureTitles: Record<string, string> = {
   'cloth.check': 'Check Clothes in Poses',
   'cloth.hidden_skin': 'Find Hidden Skin',
   'skin.transfer_weights': 'Transfer Weights',
+  'clip.sheet': 'Picture Sheet of a Motion',
+  'clip.check': 'Check Motion',
 };

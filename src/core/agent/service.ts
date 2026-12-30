@@ -19,6 +19,15 @@ export interface SheetAnnotation {
   color?: string;
 }
 
+/** A line drawn over a tile, in pixels of the whole sheet (the path of a hand). `dots` are marked points on it. */
+export interface SheetLine {
+  points: readonly (readonly [number, number])[];
+  /** CSS colour. */
+  color: string;
+  width?: number;
+  dots?: readonly (readonly [number, number])[];
+}
+
 /** One tile of a contact sheet: a rendered picture placed into `image`, its caption on top of `tile`. */
 export interface ComposeTile {
   /** PNG base64 of exactly `image.width` x `image.height` pixels; null leaves the tile empty (a failed view). */
@@ -27,6 +36,7 @@ export interface ComposeTile {
   image: PixelRect;
   label: string;
   annotations?: readonly SheetAnnotation[];
+  lines?: readonly SheetLine[];
 }
 
 export interface ComposeRequest {

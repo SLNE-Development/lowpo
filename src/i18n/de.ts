@@ -1073,7 +1073,8 @@ export const de = {
     exportOnSaveFailed: 'Gespeichert, aber nicht exportiert',
     modelOpened: (name: string) => `${name} geöffnet`,
     savingWrites: (name: string) => `Speichern schreibt auch ${name}.`,
-    savingKeeps: (name: string) => `Speichern überschreibt ${name} nicht, weil nicht alles daraus geladen werden konnte:`,
+    foreignFbx: 'Die FBX-Datei stammt aus einem anderen Programm.',
+    savingKeeps: (name: string) => `Speichern überschreibt ${name} nicht, weil dabei etwas verloren gehen könnte:`,
   },
 
   /** The interactive knife and slide of edit mode: hints in the viewport and what the tools say themselves. */
@@ -1164,6 +1165,7 @@ export const de = {
 
   render: {
     open: 'Rendern…',
+    unityPreview: 'Vorschau wie in Unity (URP)',
     title: 'Rendern',
     sections: { light: 'Licht', backdrop: 'Hintergrund und Boden', camera: 'Kamera', output: 'Ausgabe' },
     environment: 'Umgebung',

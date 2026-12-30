@@ -452,7 +452,7 @@ const others = ids(`
   document.lock document.mark_saved document.import_java document.import_bbmodel document.open_model_file
   document.convert_models
   edit.enter edit.exit edit.toggle edit.set_element_mode
-  export.file export.gltf export.on_save
+  export.file export.gltf export.on_save render.unity_preview
   measure.distance measure.opening measure.thickness measure.surface measure.stairs model.diff
   scene.align scene.distribute scene.snap scene.drop anchor.add anchor.list anchor.remove anchor.join
   font.list

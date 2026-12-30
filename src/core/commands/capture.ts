@@ -8,7 +8,7 @@ import { sizeWords } from '../capture/dimensions';
 import { findingCamera, findingCaption, findingSchema, isAbsolutePath, parseReport, resolveFile, worstFirst } from '../capture/findings';
 import { flickerFindings, flickerPlaces, shiftedCameras, type FlickerPlace } from '../capture/flicker';
 import { encodeGif } from '../capture/gif';
-import { asJob, checkOutput, deliver, findTargets, fromFile, outputPaths, requireSheets, requireSnapshots, singleTarget, writeBytes } from '../capture/run';
+import { asJob, checkOutput, deliver, findTargets, fromFile, outputPaths, requireSheets, requireSnapshots, singleTarget, viewSheet, writeBytes } from '../capture/run';
 import { explodeParts, heatmaps, type SnapshotOptions, type SnapshotView } from '../capture/service';
 import { boundsOf, modelSoup } from '../capture/soup';
 import { describeBounds } from '../bounds';
@@ -22,12 +22,12 @@ import { requireBatch } from '../batch/load';
 import { CULLING_HINT } from './agentView';
 import { defineCommand, vec3, type AnyCommand } from './registry';
 
-const viewSchema = z.union([
+export const viewSchema = z.union([
   z.enum([...viewPresets, 'eye', 'inside']),
   z.object({ position: vec3, target: vec3, fov: z.number().min(1).max(150).optional().describe('Vertical, degrees; default 40.'), name: z.string().max(60).optional() }),
 ]);
 
-const VIEWS_HINT =
+export const VIEWS_HINT =
   'Views: the presets front, back, left, right, top, bottom, iso (they name the side the camera is on; front = on +Z) always frame the whole model the same way, so pictures of an old and a new version can be compared; ' +
   '"eye" = a person standing in front of the model (+Z), eyes 1.62 m above its lowest point; "inside" = a person standing in the largest room of the model (a free place on a floor with a roof and walls is looked for); ' +
   '{ position, target, fov?, name? } = a camera of your own in world coordinates.';
@@ -151,16 +151,7 @@ export const captureCommands: readonly AnyCommand[] = [
       });
       const { pictures } = result;
       if (pictures.length === 0) throw new Error(`Nothing to show: ${result.warnings.join(' ') || 'no view could be drawn'}`);
-      let base64 = pictures[0].base64;
-      let rects = [{ x: 0, y: 0, width: p.width, height: p.height }];
-      if (pictures.length > 1) {
-        const columns = Math.min(pictures.length, p.columns ?? Math.ceil(Math.sqrt(pictures.length)));
-        const layout = { ...cardLayout(pictures.length, 1, p.width, p.height, columns, Math.ceil(pictures.length / columns)) };
-        layout.labelHeight = layout.fontSize + 8;
-        const sheet = cardSheet(layout, pictures.map((picture) => ({ caption: [picture.name, ''] as const, pictures: [picture] })));
-        base64 = await requireSheets(ctx.services).composeSheet({ ...sheet, tiles: sheet.tiles.map((tile) => ({ ...tile, label: tile.label.trimEnd() })) });
-        rects = sheet.tiles.map((tile) => tile.image);
-      }
+      const { base64, rects } = await viewSheet(ctx.services, pictures, p.width, p.height, p.columns);
       const delivered = await deliver(ctx.services, null, [{ label: target.name, base64 }], p.output, target.name);
       return {
         ...delivered,

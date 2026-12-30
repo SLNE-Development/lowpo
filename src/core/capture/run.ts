@@ -7,6 +7,7 @@ import { requireOpenDocument } from '../commands/targeting';
 import type { JobKind } from '../jobs';
 import { activeDoc } from '../state';
 import type { DocState, Services } from '../types';
+import { cardLayout, cardSheet } from './cards';
 import { isAbsolutePath } from './findings';
 import type { SnapshotService } from './service';
 
@@ -18,6 +19,17 @@ export function requireSnapshots(services: Services): SnapshotService {
 export function requireSheets(services: Services): AgentToolsService {
   if (!services.agent) throw new Error('Contact sheets need the app window (it may be hidden)');
   return services.agent;
+}
+
+/** Several views of one model on one sheet, each with its name; `rects` = where they are on it. One picture stays as it is. */
+export async function viewSheet(services: Services, pictures: readonly { name: string; base64: string }[], width: number, height: number, columnsWanted?: number) {
+  if (pictures.length === 1) return { base64: pictures[0].base64, rects: [{ x: 0, y: 0, width, height }] };
+  const columns = Math.min(pictures.length, columnsWanted ?? Math.ceil(Math.sqrt(pictures.length)));
+  const layout = { ...cardLayout(pictures.length, 1, width, height, columns, Math.ceil(pictures.length / columns)) };
+  layout.labelHeight = layout.fontSize + 8;
+  const sheet = cardSheet(layout, pictures.map((picture) => ({ caption: [picture.name, ''] as const, pictures: [picture] })));
+  const base64 = await requireSheets(services).composeSheet({ ...sheet, tiles: sheet.tiles.map((tile) => ({ ...tile, label: tile.label.trimEnd() })) });
+  return { base64, rects: sheet.tiles.map((tile) => tile.image) };
 }
 
 /** A model to draw. Files are read when their turn comes and dropped again afterwards. */

@@ -1036,7 +1036,8 @@ export const en: Dictionary = {
     exportOnSaveFailed: 'Saved, but not exported',
     modelOpened: (name: string) => `${name} opened`,
     savingWrites: (name: string) => `Saving also writes ${name}.`,
-    savingKeeps: (name: string) => `Saving does not replace ${name}, because not everything in it could be loaded:`,
+    foreignFbx: 'The FBX file comes from another program.',
+    savingKeeps: (name: string) => `Saving does not replace ${name}, because something could get lost:`,
   },
 
   knife: {
@@ -1123,6 +1124,7 @@ export const en: Dictionary = {
 
   render: {
     open: 'Render…',
+    unityPreview: 'Preview as in Unity (URP)',
     title: 'Render',
     sections: { light: 'Lighting', backdrop: 'Background and ground', camera: 'Camera', output: 'Output' },
     environment: 'Environment',

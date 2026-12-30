@@ -3,6 +3,7 @@ import { exportFile, importFile, openProject, saveProject, toggleExportOnSave } 
 import { openModelDialog } from './modelImport/modelImportFlows';
 import { openBakeDialog } from './bake/bakeStore';
 import { openRenderDialog } from './render/renderStore';
+import { emitAgentEvent } from '../core/agent/events';
 import { commandsById } from '../core/commands';
 import { commandAllowedIn, FREE_ONLY, MINECRAFT_ONLY } from '../core/formats';
 import { primitiveTypes } from '../core/mesh/primitives';
@@ -260,6 +261,13 @@ async function exportActiveDoc(format: ExportFormat) {
   if (await exportFile(format)) notifySuccess(getT().toasts.exported, getT().files.written(getT().files.formats[format]));
 }
 
+/** The document in the light of a URP scene, from four sides, in the picture window. */
+async function showUnityPreview() {
+  const title = getT().render.unityPreview;
+  const { image } = (await execute('render.unity_preview', { views: ['iso', 'front', 'right', 'back'], width: 800, height: 600 })) as { image: { base64: string } };
+  emitAgentEvent({ type: 'gallery', title, images: [{ label: title, base64: image.base64 }] });
+}
+
 async function exportOnSave() {
   const name = await toggleExportOnSave();
   const t = getT().files;
@@ -298,6 +306,7 @@ export const actions: readonly Action[] = [
   action({ id: 'file.export_on_save', title: (t) => (selectDocState(useApp.getState()).exportOnSave?.length ? t.files.stopExportOnSave : t.files.exportOnSave), group: 'file', formats: FREE_ONLY, run: exportOnSave }),
   action({ id: 'file.export_json', title: (t) => t.files.exportAs(t.files.formats.json), group: 'file', command: 'export.file', formats: MINECRAFT_ONLY, run: () => exportActiveDoc('json') }),
   action({ id: 'render.open', title: (t) => t.render.open, group: 'file', keys: ['Ctrl+R', 'F12'], inInputs: true, command: 'render.image', run: openRenderDialog }),
+  action({ id: 'render.unity_preview', title: (t) => t.render.unityPreview, group: 'file', command: 'render.unity_preview', run: showUnityPreview }),
   action({ id: 'file.close', title: (t) => t.actions.close, group: 'file', keys: ['Ctrl+W'], inInputs: true, command: 'document.close', covers: true, run: () => requestCloseDoc(useApp.getState().activeDocId) }),
   ...shellActions(action),
 

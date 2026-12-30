@@ -344,6 +344,7 @@ function Menus() {
           <ActionItem id="file.export_on_save" />
         </Submenu>
         <ActionItem id="render.open" />
+        <ActionItem id="render.unity_preview" />
         <MenuSeparator />
         <ActionItem id="preferences.open" />
         <MenuSeparator />

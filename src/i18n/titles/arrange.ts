@@ -16,4 +16,5 @@ export const arrangeTitles: Record<string, string> = {
   'anchor.remove': 'Remove Anchor Points',
   'anchor.join': 'Join Parts at Anchor Points',
   'export.on_save': 'Export on Save',
+  'render.unity_preview': 'Preview as in Unity (URP)',
 };

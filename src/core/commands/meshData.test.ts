@@ -165,6 +165,28 @@ interface Row {
 }
 
 const rows: Row[] = [
+  {
+    command: 'cloth.fit',
+    apply: async (id) => {
+      const body = (await run('scene.add_primitive', { type: 'cube', name: 'Body', dimensions: [1.99, 1.99, 1.99], position: [2, 0, 0] })).id;
+      const before = state().objects[id].mesh;
+      await run('cloth.fit', { ids: [id], body: [body], minDistance: 0.05 });
+      expect(state().objects[id].mesh).not.toBe(before);
+      return id;
+    },
+    seams: 2, sharp: 2, sameUvs: true, steps: 2,
+  },
+  {
+    // A lid that reaches far down hides the top, the sides stick out below; the seams on the rim still belong to the sides.
+    command: 'cloth.hidden_skin',
+    apply: async (id) => {
+      const lid = (await run('scene.add_primitive', { type: 'cube', name: 'Lid', dimensions: [2.2, 1.8, 2.2], position: [2, 0.2, 0] })).id;
+      await run('cloth.hidden_skin', { body: id, ids: [lid], output: 'delete', margin: 0 });
+      expect(state().objects[id].mesh.faces).toHaveLength(5);
+      return id;
+    },
+    seams: 2, sharp: 2, steps: 2,
+  },
   { command: 'mesh.extrude', carries: true, apply: edit('face', [4], 'mesh.extrude'), seams: 4, sharp: 2 },
   { command: 'mesh.inset', carries: true, apply: edit('face', [4], 'mesh.inset'), seams: 2, sharp: 2 },
   { command: 'mesh.inset', carries: true, note: 'two faces as a region', apply: edit('face', [0, 4], 'mesh.inset'), seams: 2, sharp: 2 },
@@ -368,6 +390,10 @@ const others = ids(`
   armature.enter armature.exit armature.select_bones
   pose.set pose.get pose.reset
   skin.bind skin.unbind skin.get_weights skin.set_weights skin.normalize skin.paint_stroke skin.auto_weights skin.apply_auto_weights
+  armature.create_skeleton armature.set_limits pose.check_limits pose.apply_limits pose.ik pose.retarget clip.retarget pose.mirror clip.mirror
+  pose.save pose.list_saved pose.apply pose.delete_saved pose.export_library pose.import_library
+  skin.mirror_weights skin.transfer_weights cloth.check clip.sheet clip.check
+  physics.drop physics.pendulum physics.rope physics.cloth
   anim.set_range anim.set_key anim.delete_key anim.clear anim.shift_keys anim.add_motion anim.follow_path
   anim.set_camera_key anim.delete_camera_key anim.camera_orbit anim.get anim.evaluate anim.set_pose
   anim.move_key anim.show anim.hide anim.set_hold_before anim.preset anim.timeline anim.check anim.clear_warnings

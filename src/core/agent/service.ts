@@ -64,6 +64,8 @@ export interface AppInfo {
 export interface AgentToolsService {
   /** Draws the tiles with their captions and annotations onto one PNG (base64, no data: prefix). */
   composeSheet(request: ComposeRequest): Promise<string>;
+  /** Two PNGs of one size (base64) as a picture of what differs, and the share of pixels (0..1) that do. */
+  diffImages?(before: string, after: string): Promise<{ base64: string; changed: number }>;
   /** Writes a PNG (base64) to an absolute path, creating folders. Rejects with a clear English message. */
   writePng(path: string, base64: string): Promise<void>;
   /**

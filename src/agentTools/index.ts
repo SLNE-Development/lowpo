@@ -3,6 +3,7 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import type { AgentToolsService, AppInfo } from '../core/agent/service';
 import { composeSheet } from './compose';
+import { diffImages } from './diffImage';
 import { runJsInWorker } from './jsRunner';
 import { python } from './python';
 
@@ -10,6 +11,7 @@ export function createAgentToolsService(): AgentToolsService {
   const desktop = isTauri();
   return {
     composeSheet,
+    diffImages,
     async writePng(path, base64) {
       if (!desktop) throw new Error('Writing files (saveTo) needs the desktop app');
       await invoke('write_binary_file', { path, base64 });

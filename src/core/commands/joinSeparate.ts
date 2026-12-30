@@ -59,6 +59,7 @@ const round =(v: number) => Math.round(v * 1e6) / 1e6;
 export const joinSeparateCommands = [
   defineCommand({
     id: 'scene.join',
+    formats: ['free'],
     title: 'Objekte verbinden',
     description:
       'Join objects into one object without welding or cutting anything: their faces go into the mesh of `targetId` (default: the first of ids), the other objects are deleted. Nothing moves in the world. ' +
@@ -117,6 +118,7 @@ export const joinSeparateCommands = [
 
   defineCommand({
     id: 'scene.separate',
+    formats: ['free'],
     title: 'Objekt trennen',
     description:
       'Split one object into several: `by` "parts" (every loose part), "material" (every material its faces show) or "selection" (the faces of `select` become one new object). ' +
@@ -209,6 +211,7 @@ export const joinSeparateCommands = [
 
   defineCommand({
     id: 'scene.union_hull',
+    formats: ['free'],
     title: 'Zu Außenhülle vereinen',
     description:
       'Turn many parts that stick into each other into ONE closed outer hull: everything inside is removed, the parts are cut and welded where they meet. Loose parts inside one object count as parts of their own, so one object with boxes pushed into each other works too. ' +

@@ -1,13 +1,13 @@
 // Tidying a mesh after booleans: doubled vertices, slivers, coplanar triangles that are one polygon, and vertices in the
 // middle of straight edges. The shape, its materials, marked edges, saved selections and UVs stay. DOM-free.
 import type { Edge, PolyMesh, Vec3 } from '../types';
-import { carry, copiedSources } from './attributes';
+import { carry, copiedSources, indices } from './attributes';
 import { normalAngle } from './angles';
 import { mergeByDistance } from './ops/merge';
 import { carried } from './ops/types';
-import { cross, dot, dropUnused, keptVertices, length, position, sub } from './ops/util';
+import { cross, dot, dropUnused, keptVertices, length, position, sub, vertexCount } from './ops/util';
 import { newell } from './polymesh';
-import { edgeKey, makeEdge, markNames, type EdgeMarks } from './topology';
+import { edgeFaces, edgeKey, makeEdge, markNames, type EdgeMarks } from './topology';
 
 export interface CleanOptions {
   /** Vertices closer than this become one. 0 = leave them. */
@@ -29,7 +29,7 @@ export interface CleanResult {
 const UV_TOLERANCE = 1e-4;
 
 export function cleanFaces(input: PolyMesh, { mergeDistance = 1e-5, sliverWidth = 1e-4, angle = 0.1 }: CleanOptions = {}): CleanResult {
-  const mesh = mergeDistance > 0 ? carried(input, mergeByDistance(input, null, mergeDistance)) : input;
+  const mesh = mergeDistance > 0 ? merged(input, mergeDistance) : input;
   const mergedVertices = (input.positions.length - mesh.positions.length) / 3;
   const work = new Work(mesh);
   const slivers = sliverWidth > 0 ? work.removeSlivers(sliverWidth) : 0;
@@ -37,6 +37,24 @@ export function cleanFaces(input: PolyMesh, { mergeDistance = 1e-5, sliverWidth 
   const straightVertices = angle === null ? 0 : work.removeStraightVertices(Math.max(mergeDistance, 1e-6));
   if (slivers + joinedFaces + straightVertices === 0) return { mesh, mergedVertices, slivers, joinedFaces, straightVertices };
   return { mesh: work.result(), mergedVertices, slivers, joinedFaces, straightVertices };
+}
+
+/** The edges of more than two faces. */
+const crowded = (mesh: PolyMesh): Edge[] => [...edgeFaces(mesh)].flatMap(([key, faces]) => (faces.length > 2 ? [key.split(':').map(Number) as unknown as Edge] : []));
+
+/** Doubled vertices as one, except where bodies only touch along an edge: that would give the edge four faces. */
+function merged(input: PolyMesh, distance: number): PolyMesh {
+  const before = new Set(crowded(input).flat());
+  const apart = new Set<number>();
+  for (;;) {
+    const vertices = indices(vertexCount(input)).filter((v) => !apart.has(v));
+    const result = mergeByDistance(input, vertices, distance);
+    const remap = result.sources().remap!;
+    const bad = new Set(crowded(result.mesh).flat());
+    const size = apart.size;
+    if (bad.size > 0) for (const v of vertices) if (bad.has(remap[v]) && !before.has(v)) apart.add(v);
+    if (apart.size === size) return carried(input, result);
+  }
 }
 
 /** The faces while they are changed; a removed face is null. */
@@ -175,18 +193,108 @@ class Work {
   }
 
   joinCoplanar(angle: number, distance: number): number {
+    const p = this.mesh.positions;
+    const normals = this.faces.map((face) => (face ? newell(p, face) : ([0, 0, 0] as Vec3)));
+    const sizes = normals.map((n) => Math.hypot(...n));
+    const seen = new Uint8Array(this.faces.length);
+    let joined = 0;
+    // The largest face of a region gives the plane and the texture mapping.
+    const order = this.faces.flatMap((face, f) => (face && sizes[f] > 0 ? [f] : [])).sort((a, b) => sizes[b] - sizes[a] || a - b);
+    for (const seed of order) {
+      if (seen[seed]) continue;
+      seen[seed] = 1;
+      const unit = normals[seed].map((v) => v / sizes[seed]) as unknown as Vec3;
+      const o = this.p(this.faces[seed]![0]);
+      const map = this.uvs ? this.mapping(seed) : null;
+      const fits = (g: number) =>
+        !seen[g] &&
+        sizes[g] > 0 &&
+        this.kind[g] === this.kind[seed] &&
+        normalAngle(normals[g].map((v) => v / sizes[g]) as unknown as Vec3, unit) <= angle &&
+        this.faces[g]!.every((v) => Math.abs(dot(sub(this.p(v), o), unit)) <= distance) &&
+        (!this.uvs || (map !== null && this.follows(g, map)));
+      const region = [seed];
+      for (let k = 0; k < region.length; k++) {
+        const face = this.faces[region[k]]!;
+        face.forEach((a, i) => {
+          const b = face[(i + 1) % face.length];
+          const g = this.marks.has(edgeKey(a, b)) ? undefined : this.across(a, b);
+          if (g === undefined || !fits(g)) return;
+          seen[g] = 1;
+          region.push(g);
+        });
+      }
+      if (region.length === 1) continue;
+      joined += this.fuse(region) ? region.length - 1 : this.joinPairs(region, angle, distance);
+    }
+    return joined;
+  }
+
+  /** Whether the UVs of a face are those of a texture mapping. */
+  private follows(f: number, map: (p: Vec3) => [number, number]): boolean {
+    return this.faces[f]!.every((v, c) => {
+      const [x, y] = map(this.p(v));
+      return Math.abs(x - this.uvs![f][c * 2]) <= UV_TOLERANCE && Math.abs(y - this.uvs![f][c * 2 + 1]) <= UV_TOLERANCE;
+    });
+  }
+
+  /** Makes a flat region one polygon if it has a single outline that touches itself nowhere and no mark inside. */
+  private fuse(region: readonly number[]): boolean {
+    const inside = new Set(region);
+    const next = new Map<number, { to: number; f: number; i: number }>();
+    for (const f of region) {
+      const face = this.faces[f]!;
+      for (let i = 0; i < face.length; i++) {
+        const [a, b] = [face[i], face[(i + 1) % face.length]];
+        const g = this.across(a, b);
+        if (g !== undefined && g !== f && inside.has(g)) {
+          if (this.marks.has(edgeKey(a, b))) return false;
+          continue;
+        }
+        if (next.has(a)) return false;
+        next.set(a, { to: b, f, i });
+      }
+    }
+    if (next.size < 3) return false;
+    const [first] = next.keys();
+    const loop: number[] = [];
+    const uv: number[] = [];
+    let v = first;
+    do {
+      const step = next.get(v);
+      if (!step) return false;
+      loop.push(v);
+      if (this.uvs) uv.push(this.uvs[step.f][step.i * 2], this.uvs[step.f][step.i * 2 + 1]);
+      v = step.to;
+    } while (v !== first && loop.length <= next.size);
+    if (loop.length !== next.size) return false;
+    for (const f of region) this.unlink(f);
+    for (const f of region) this.faces[f] = null;
+    const keep = Math.min(...region);
+    this.faces[keep] = loop;
+    if (this.uvs) this.uvs[keep] = uv;
+    this.link(keep);
+    return true;
+  }
+
+  /** Joins the faces of a region with holes two by two, as far as that goes. */
+  private joinPairs(region: readonly number[], angle: number, distance: number): number {
+    // Growing one face after the other gives the fewest pieces, but costs too much for thousands of faces.
+    const grow = region.length <= 2000;
     let joined = 0;
     for (let again = true; again; ) {
       again = false;
-      for (let f = 0; f < this.faces.length; f++) {
-        for (let i = 0; this.faces[f] && i < this.faces[f]!.length; i++) {
+      const done = new Set<number>();
+      for (const f of region) {
+        for (let i = 0; this.faces[f] && !done.has(f) && i < this.faces[f]!.length; i++) {
           const face = this.faces[f]!;
           const g = this.across(face[i], face[(i + 1) % face.length]);
-          if (g === undefined || g === f || !this.join(f, g, i, angle, distance)) continue;
+          if (g === undefined || g === f || done.has(g) || !this.join(f, g, i, angle, distance)) continue;
           joined++;
           again = true;
-          // The outline is another one now: look at all of it again.
-          i = -1;
+          // The outline is another one now: look at all of it again, or in the next round.
+          if (grow) i = -1;
+          else done.add(f);
         }
       }
     }
@@ -232,14 +340,7 @@ class Work {
     let uv: number[] | null = null;
     if (this.uvs) {
       const map = this.mapping(la >= lb ? f : g);
-      if (!map) return false;
-      for (const k of [f, g]) {
-        const fits = this.faces[k]!.every((v, c) => {
-          const [x, y] = map(this.p(v));
-          return Math.abs(x - this.uvs![k][c * 2]) <= UV_TOLERANCE && Math.abs(y - this.uvs![k][c * 2 + 1]) <= UV_TOLERANCE;
-        });
-        if (!fits) return false;
-      }
+      if (!map || !this.follows(f, map) || !this.follows(g, map)) return false;
       uv = order.flatMap(([k, c]) => [this.uvs![k][c * 2], this.uvs![k][c * 2 + 1]]);
     }
     const loop = order.map(([k, c]) => this.faces[k]![c]);

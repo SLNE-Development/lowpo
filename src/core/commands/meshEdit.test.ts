@@ -370,6 +370,24 @@ describe('scene.union_hull', () => {
     expect((await t.run('scene.union_hull', { ids: [id], dryRun: true, keepCavities: true })).volume).toBeCloseTo(56, 4);
   });
 
+  it('stays closed where parts only touch along an edge, on a grid full of coinciding faces', async () => {
+    const parts: PolyMesh[] = [];
+    let filled = 0;
+    for (let x = 0; x < 5; x++) {
+      for (let y = 0; y < 5; y++) {
+        for (let z = 0; z < 5; z++) {
+          if ((x * 7 + y * 5 + z * 3 + x * y * z) % 3 !== 0) continue;
+          filled++;
+          parts.push(box([1, 1, 1], [x, y, z]));
+        }
+      }
+    }
+    const id = await add(concatMeshes(parts));
+    const result = await t.run('scene.union_hull', { ids: [id], keepCavities: true });
+    expect(result.volume).toBeCloseTo(filled, 4);
+    expect(isClosedManifold(mesh(id))).toBe(true);
+  });
+
   it('names open parts, closes them or leaves them out', async () => {
     const whole = box([2, 2, 2]);
     const open = { positions: whole.positions, faces: whole.faces.slice(1) };

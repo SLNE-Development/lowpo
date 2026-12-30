@@ -108,11 +108,12 @@ describe('files.run', () => {
     expect(await t.run({ files: ['/art'], commands: rename, check: { params: { rules: ['coplanar'] } }, dryRun: true })).toMatchObject({ ok: true, findings: 0 });
     // A second cube right in the first one: all of their faces lie on each other.
     const commands = [{ tool: 'scene_add_primitive', params: { type: 'cube', size: 1, name: 'Twin' } }];
-    const bad = await t.run({ files: ['/art'], commands, check: { params: { rules: ['coplanar'] } } });
-    expect(bad.failed).toEqual([{ file: '/art/a.lowpo', error: expect.stringMatching(/found \d+ serious problems?, so nothing was written. Worst: coplanar/) }]);
+    const bad = await t.run({ files: ['/art'], commands, check: { stopAt: 'any', params: { rules: ['coplanar'] } } });
+    expect(bad.failed).toEqual([{ file: '/art/a.lowpo', error: expect.stringContaining('found 1 problem, so nothing was written. Worst: coplanar') }]);
     expect(t.namesIn('/art/a.lowpo')).toEqual(['Box']);
-    const anyway = await t.run({ files: ['/art'], commands, check: { stopAt: 'never', params: { rules: ['coplanar'] } } });
-    expect(anyway).toMatchObject({ ok: true, filesWithFindings: [{ file: '/art/a.lowpo', worst: { rule: 'coplanar', severity: 'high' } }] });
+    // Both sides look the same, which is not serious: the default lets it pass.
+    const anyway = await t.run({ files: ['/art'], commands, check: { params: { rules: ['coplanar'] } } });
+    expect(anyway).toMatchObject({ ok: true, findings: 1, filesWithFindings: [{ file: '/art/a.lowpo', high: 0, low: 1 }] });
     expect(t.namesIn('/art/a.lowpo')).toEqual(['Box', 'Twin']);
   });
 });

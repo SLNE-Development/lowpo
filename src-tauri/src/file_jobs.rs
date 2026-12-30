@@ -2,7 +2,7 @@
 //! by line, backups, content hashes, a folder for temporary files and the app's own data files.
 
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use tauri::{AppHandle, Manager};
 

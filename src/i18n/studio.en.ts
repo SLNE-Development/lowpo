@@ -7,6 +7,9 @@ export const studioEn: typeof studioDe = {
     kind: 'Model',
     generate: 'Generate',
     reset: 'Reset',
+    preview: 'Preview',
+    addFile: 'Add generator file',
+    removeFile: 'Remove',
     generated: (n: number) => `${n} objects generated`,
     kinds: { einfamilienhaus: 'Detached house', mehrfamilienhaus: 'Apartment block', kirche: 'Church', auto: 'Car' },
     params: {

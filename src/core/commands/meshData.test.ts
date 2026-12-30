@@ -367,6 +367,7 @@ const others = ids(`
   scene.add_sweep scene.add_lathe scene.add_loft scene.add_extrusion
   curve.add curve.update curve.get curve.points curve.convert
   build.wall build.room build.window build.door build.frame build.roof build.stairs build.fence build.shelf build.wheel
+  generator.register generator.unregister generator.list generator.run generator.preview
   armature.create armature.get armature.add_bones armature.update_bones armature.rename_bone armature.delete_bones armature.set_root_bone
   armature.enter armature.exit armature.select_bones
   pose.set pose.get pose.reset

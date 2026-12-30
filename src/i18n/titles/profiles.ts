@@ -19,4 +19,9 @@ export const profilesTitles: Record<string, string> = {
   'build.fence': 'Build fence',
   'build.shelf': 'Build shelf',
   'build.wheel': 'Build wheel',
+  'generator.register': 'Register generator',
+  'generator.unregister': 'Remove generator',
+  'generator.list': 'List all generators',
+  'generator.run': 'Run generator',
+  'generator.preview': 'Preview generator',
 };

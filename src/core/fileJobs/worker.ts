@@ -2,7 +2,7 @@
 // <- { ready: true }   -> { task, memoryMb? }   -> { id, item }   <- { id, ok, result | error, recycle? }
 import type { Services } from '../types';
 import { paramsError } from './errors';
-import { runTask, type Task, type TaskItem } from './task';
+import { runTask, type ModelTask as Task, type TaskItem } from './task';
 
 export type WorkerRequest = { task: Task; memoryMb?: number } | { id: number; item: TaskItem };
 

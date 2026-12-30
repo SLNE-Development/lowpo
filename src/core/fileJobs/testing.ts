@@ -10,7 +10,6 @@ export type MemoryDisk = ReturnType<typeof memoryBatch>;
 export function memoryFileJobs(batch: MemoryDisk, services: () => Services): FileJobsService & { started: number; crashOn: string | null } {
   const { disk } = batch;
   let locks: FileLock[] = [];
-  let temp = 0;
   const now = () => Date.now();
   const current = () => (locks = locks.filter((lock) => lock.expires > now()));
   const text = (path: string) => {
@@ -40,10 +39,6 @@ export function memoryFileJobs(batch: MemoryDisk, services: () => Services): Fil
       let h = 0;
       for (let i = 0; i < data.length; i++) h = (Math.imul(h, 31) + data.charCodeAt(i)) | 0;
       return String(h);
-    },
-    tempFolder: async () => `/temp/${++temp}`,
-    async removeTemp(folder: string) {
-      for (const path of [...disk.keys()]) if (path.startsWith(`${folder}/`)) disk.delete(path);
     },
     dataPath: async (name: string) => `/data/${name}`,
     locks: {

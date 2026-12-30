@@ -83,42 +83,6 @@ pub async fn file_jobs_hash(path: String) -> Result<String, String> {
   blocking(move || std::fs::read(&path).map(|bytes| format!("{:016x}", fnv(&bytes))).map_err(|e| format!("Could not read \"{path}\": {e}"))).await
 }
 
-fn temp_root() -> PathBuf {
-  std::env::temp_dir().join("lowpo-jobs")
-}
-
-/// A new folder for the temporary files of one job (absolute, forward slashes).
-#[tauri::command]
-pub async fn file_jobs_temp() -> Result<String, String> {
-  blocking(|| {
-    let mut bytes = [0u8; 8];
-    getrandom::fill(&mut bytes).map_err(|e| e.to_string())?;
-    let folder = temp_root().join(format!("{:016x}", u64::from_le_bytes(bytes)));
-    std::fs::create_dir_all(&folder).map_err(|e| format!("Could not create \"{}\": {e}", folder.display()))?;
-    Ok(folder.to_string_lossy().replace('\\', "/"))
-  })
-  .await
-}
-
-pub fn remove_temp(path: &str) -> Result<(), String> {
-  let folder = Path::new(path);
-  // Only a folder `file_jobs_temp` made.
-  let own = folder.parent() == Some(temp_root().as_path()) && folder.file_name().is_some_and(|name| name.len() == 16);
-  if !own {
-    return Err(format!("\"{path}\" is not a temporary folder of Lowpo"));
-  }
-  match std::fs::remove_dir_all(folder) {
-    Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("Could not remove \"{path}\": {e}")),
-    _ => Ok(()),
-  }
-}
-
-/// Removes a folder of `file_jobs_temp`.
-#[tauri::command]
-pub async fn file_jobs_remove_temp(path: String) -> Result<(), String> {
-  blocking(move || remove_temp(&path)).await
-}
-
 /// The app's own file `name` in its data folder (absolute path, forward slashes); it need not exist.
 #[tauri::command]
 pub fn file_jobs_data_path(app: AppHandle, name: String) -> Result<String, String> {
@@ -152,10 +116,7 @@ mod tests {
   }
 
   #[test]
-  fn only_own_temporary_folders_are_removed() {
-    let dir = TempDir::new("file-jobs-temp");
-    assert!(remove_temp(&dir.0.to_string_lossy()).is_err());
-    assert!(dir.0.exists());
+  fn hashes_tell_contents_apart() {
     assert_ne!(fnv(b"a"), fnv(b"b"));
     assert_eq!(fnv(b""), 0xcbf2_9ce4_8422_2325);
   }

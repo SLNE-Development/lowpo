@@ -5,6 +5,7 @@ import { sliderMoved } from './AssetPanel';
 vi.mock('../controls', () => ({ PickMenu: () => null }));
 vi.mock('../toast', () => ({ notifySuccess: () => {} }));
 vi.mock('./fields', () => ({ ColorRow: () => null, FieldRow: () => null, smallButton: '' }));
+vi.mock('./OwnGenerators', () => ({ canAddGenerators: () => false, useOwnGenerators: () => [], addGeneratorFile: async () => undefined, OwnGeneratorForm: () => null }));
 vi.mock('./studioUi', () => ({ run: async () => undefined }));
 
 describe('the parameter sliders of the asset generator', () => {

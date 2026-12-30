@@ -8,7 +8,7 @@ import { checkTargets, planFiles, targetPath, workerCount } from '../fileJobs/pl
 import { runPool } from '../fileJobs/pool';
 import { requireFileJobs } from '../fileJobs/service';
 import { checkSteps, type Step } from '../fileJobs/steps';
-import { commandLookup, NO_CHECK, type ModelResult, type ModelTask, type TaskItem } from '../fileJobs/task';
+import { commandLookup,type ModelResult, type ModelTask, type TaskItem } from '../fileJobs/task';
 import { exportFormats } from '../types';
 import { DEFAULT_SCRIPT_TIMEOUT, MAX_SCRIPT_TIMEOUT } from './agentScript';
 import { defineCommand } from './registry';
@@ -96,7 +96,6 @@ export const filesRunCommands = [
       const find = await commandLookup();
       if (!p.commands && !p.script && !p.check && !p.export && p.output === undefined) throw new Error('Nothing to do: give commands, script, check, export or output');
       if (p.commands) checkSteps(p.commands as Step[], find);
-      if (p.check && !find('model.check')) throw new Error(NO_CHECK);
       if (p.resume && !p.report) throw new Error('resume needs the report of the run to go on with');
       const given = typeof p.script === 'string' ? { file: p.script, timeoutMs: DEFAULT_SCRIPT_TIMEOUT } : p.script;
       if (p.args !== undefined && !given) throw new Error('args are for a script: give script too');
@@ -128,7 +127,6 @@ export const filesRunCommands = [
 
       const checking = p.check === true ? { stopAt: 'high' as const, params: {} } : p.check || null;
       const task: ModelTask = {
-        op: 'model',
         ...(p.commands ? { steps: p.commands as Step[] } : {}),
         ...(script ? { script } : {}),
         ...(checking ? { check: { params: checking.params, stopAt: checking.stopAt === 'never' ? null : checking.stopAt } } : {}),
@@ -156,29 +154,24 @@ export const filesRunCommands = [
           if (entry && (entry.ok || (!p.dryRun && entry.saved === item.file))) skipped++;
           else todo.push(item);
         }
-        const temp = task.check ? await jobs.tempFolder() : undefined;
-        try {
-          let done = skipped;
-          progress.step(done);
-          await runPool(services, { ...task, temp }, todo, {
-            workers,
-            memoryMb: p.memoryLimit,
-            agent: ctx.agent,
-            signal: progress.signal,
-            async started(index) {
-              const { file, saveTo } = todo[index];
-              await journal.begin(file, (await disk.stat(saveTo ?? file))?.modified ?? 0);
-              progress.step(done, file);
-            },
-            async done(index, outcome) {
-              const { file } = todo[index];
-              await journal.end({ file, ok: outcome.ok, ...(outcome.error === undefined ? {} : { error: outcome.error }), ...((outcome.result ?? {}) as Partial<ModelResult>) });
-              progress.step(++done, file);
-            },
-          });
-        } finally {
-          if (temp !== undefined) await jobs.removeTemp(temp).catch(() => undefined);
-        }
+        let done = skipped;
+        progress.step(done);
+        await runPool(services, task, todo, {
+          workers,
+          memoryMb: p.memoryLimit,
+          agent: ctx.agent,
+          signal: progress.signal,
+          async started(index) {
+            const { file, saveTo } = todo[index];
+            await journal.begin(file, (await disk.stat(saveTo ?? file))?.modified ?? 0);
+            progress.step(done, file);
+          },
+          async done(index, outcome) {
+            const { file } = todo[index];
+            await journal.end({ file, ok: outcome.ok, ...(outcome.error === undefined ? {} : { error: outcome.error }), ...((outcome.result ?? {}) as Partial<ModelResult>) });
+            progress.step(++done, file);
+          },
+        });
 
         const entries = items.map((item) => journal.done.get(item.file)).filter((entry): entry is Entry => entry !== undefined);
         const failed = entries.filter((entry) => !entry.ok);

@@ -1,6 +1,7 @@
 // What every exporter starts from: the visible objects with their evaluated meshes.
 import { Euler, MathUtils, Matrix3, Matrix4, Quaternion, Vector3 } from 'three';
 import { defaultMaterial } from '../core/materials';
+import { linearToSrgb, srgbToLinear, turnedColors } from '../core/mesh/cornerColors';
 import { pickFaces, shownNormals, splitByMaterial, withFaceMaterials } from '../core/mesh/faceMaterials';
 import { needsCornerNormals, shadingOf, type NormalShading } from '../core/mesh/normals';
 import { newell, triangulate, triangulateFaceCorners } from '../core/mesh/polymesh';
@@ -149,7 +150,7 @@ export function bakeMesh(mesh: PolyMesh, matrix: Matrix4): PolyMesh {
     for (let c = uv.length / 2 - 1; c >= 1; c--) out.push(uv[c * 2], uv[c * 2 + 1]);
     return out;
   });
-  return { ...mesh, positions, faces, ...(uvs ? { uvs } : {}) };
+  return { ...mesh, positions, faces, ...(uvs ? { uvs } : {}), ...turnedColors(mesh, true) };
 }
 
 /** Fixed corner normals under `matrix`; the corners are turned round with the faces of a mirrored mesh. */
@@ -189,6 +190,8 @@ export interface IndexedTriangles {
   uvs?: Float32Array;
   /** MikkTSpace tangents (x, y, z, w) per vertex, if asked for and the mesh has UVs. Corners that differ in their tangent are not merged. */
   tangents?: Float32Array;
+  /** Linear vertex colours (r, g, b, a) per vertex, if the mesh has them. */
+  colors?: Float32Array;
   indices: Uint32Array;
   /** With skin data: four joints per vertex. Corners that differ in their joints or weights are not merged. */
   joints?: Uint16Array;
@@ -209,7 +212,8 @@ export function indexedTriangles(mesh: PolyMesh, shading: boolean | NormalShadin
   const soup = triangulate(mesh, shading, { tangents: options.tangents });
   const corners = soup.positions.length / 3;
   const tangentAt = soup.uvs ? 8 : 6;
-  const base = tangentAt + (soup.tangents ? 4 : 0);
+  const colorAt = tangentAt + (soup.tangents ? 4 : 0);
+  const base = colorAt + (soup.colors ? 4 : 0);
   const stride = skin ? base + 8 : base;
   const data = new Float32Array(corners * stride);
   for (let c = 0; c < corners; c++) {
@@ -217,6 +221,7 @@ export function indexedTriangles(mesh: PolyMesh, shading: boolean | NormalShadin
     data.set(soup.normals.subarray(c * 3, c * 3 + 3), c * stride + 3);
     if (soup.uvs) data.set(soup.uvs.subarray(c * 2, c * 2 + 2), c * stride + 6);
     if (soup.tangents) data.set(soup.tangents.subarray(c * 4, c * 4 + 4), c * stride + tangentAt);
+    if (soup.colors) data.set(soup.colors.subarray(c * 4, c * 4 + 4), c * stride + colorAt);
   }
   // The vertex of the mesh behind every corner, in the order `triangulate` writes them.
   const cornerVertex = skin ? new Uint32Array(corners) : null;
@@ -255,6 +260,7 @@ export function indexedTriangles(mesh: PolyMesh, shading: boolean | NormalShadin
   const normals = new Float32Array(order.length * 3);
   const uvs = soup.uvs ? new Float32Array(order.length * 2) : undefined;
   const tangents = soup.tangents ? new Float32Array(order.length * 4) : undefined;
+  const colors = soup.colors ? new Float32Array(order.length * 4) : undefined;
   const joints = skin ? new Uint16Array(order.length * 4) : undefined;
   const skinWeights = skin ? new Float32Array(order.length * 4) : undefined;
   order.forEach((c, i) => {
@@ -262,6 +268,7 @@ export function indexedTriangles(mesh: PolyMesh, shading: boolean | NormalShadin
     normals.set(soup.normals.subarray(c * 3, c * 3 + 3), i * 3);
     uvs?.set(soup.uvs!.subarray(c * 2, c * 2 + 2), i * 2);
     tangents?.set(soup.tangents!.subarray(c * 4, c * 4 + 4), i * 4);
+    colors?.set(soup.colors!.subarray(c * 4, c * 4 + 4), i * 4);
     if (skin && cornerVertex) {
       joints!.set(skin.joints.subarray(cornerVertex[c] * 4, cornerVertex[c] * 4 + 4), i * 4);
       skinWeights!.set(skin.weights.subarray(cornerVertex[c] * 4, cornerVertex[c] * 4 + 4), i * 4);
@@ -269,6 +276,7 @@ export function indexedTriangles(mesh: PolyMesh, shading: boolean | NormalShadin
   });
   const result: IndexedTriangles = uvs ? { positions, normals, uvs, indices } : { positions, normals, indices };
   if (tangents) result.tangents = tangents;
+  if (colors) result.colors = colors;
   if (joints && skinWeights) return { ...result, joints, skinWeights };
   return result;
 }
@@ -285,5 +293,4 @@ export function rgbToHex(rgb: readonly number[]): string {
   return `#${[0, 1, 2].map((i) => byte(rgb[i]).toString(16).padStart(2, '0')).join('')}`;
 }
 
-export const srgbToLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
-export const linearToSrgb = (c: number) => (c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055);
+export { linearToSrgb, srgbToLinear };

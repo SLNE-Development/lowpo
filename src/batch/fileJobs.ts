@@ -32,8 +32,6 @@ export function createFileJobsService(): FileJobsService | null {
     readLog: (path) => invoke<string | null>('file_jobs_read', { path }),
     copy: (from, to, agent) => invoke('file_jobs_copy', { from, to, agent }),
     hash: (path) => invoke<string>('file_jobs_hash', { path }),
-    tempFolder: () => invoke<string>('file_jobs_temp'),
-    removeTemp: (path) => invoke('file_jobs_remove_temp', { path }),
     dataPath: (name) => invoke<string>('file_jobs_data_path', { name }),
     locks: {
       take: (paths, agent, note, minutes) => invoke<FileLock[]>('file_locks_take', { paths, agent, note, minutes }),

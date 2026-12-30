@@ -29,9 +29,6 @@ export interface FileJobsService {
   copy(from: string, to: string, agent?: string): Promise<void>;
   /** A hash of a file's content. */
   hash(path: string): Promise<string>;
-  /** A new folder for temporary files, and removing it. */
-  tempFolder(): Promise<string>;
-  removeTemp(folder: string): Promise<void>;
   /** Absolute path of the app's own data file `name`. */
   dataPath(name: string): Promise<string>;
   locks: {

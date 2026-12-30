@@ -1,16 +1,14 @@
-// The work of files.run, files.export and files.index on one file, the same in the editor and in a worker process.
-import { fileExtension, fileStem, loadModel, requireBatch } from '../batch/load';
+// The work of files.run and files.export on one file, the same in the editor and in a worker process.
+import { fileStem, loadModel, requireBatch } from '../batch/load';
 import { headlessDocument, type HeadlessDocument } from '../batch/headless';
 import type { AnyCommand } from '../commands/registry';
 import { serializeProject } from '../project';
 import { sameFileContent } from '../savedState';
 import type { ExportFormat, Services } from '../types';
 import { paramsError } from './errors';
-import { describeModel, type ModelFacts } from './facts';
 import { folderOf } from './paths';
 import { requireFileJobs } from './service';
 import { runSteps, type Step } from './steps';
-import { drawThumbnail } from './thumbnail';
 
 export interface ScriptSpec {
   language: 'js' | 'python';
@@ -29,7 +27,6 @@ export interface CheckSpec {
 }
 
 export interface ModelTask {
-  op: 'model';
   steps?: Step[];
   script?: ScriptSpec;
   check?: CheckSpec;
@@ -38,17 +35,7 @@ export interface ModelTask {
   /** Save even if the file changed on disk meanwhile. */
   overwrite?: boolean;
   animations?: boolean;
-  /** Folder for temporary files (needed for `check` of changed models). */
-  temp?: string;
 }
-
-export interface IndexTask {
-  op: 'index';
-  /** Folder for the pictures; null: none. */
-  thumbnails: string | null;
-}
-
-export type Task = ModelTask | IndexTask;
 
 export interface TaskItem {
   file: string;
@@ -92,17 +79,6 @@ export async function commandLookup(): Promise<CommandLookup> {
   return (name) => commandsById.get(name) ?? byTool.get(name);
 }
 
-export async function runTask(services: Services, task: Task, item: TaskItem): Promise<ModelResult | ModelFacts> {
-  if (task.op === 'model') return runModel(services, task, item);
-  const { state } = await loadModel(services, item.file);
-  const facts = describeModel(state);
-  if (task.thumbnails === null || facts.triangles === 0) return facts;
-  const path = `${task.thumbnails}/${facts.hash}.png`;
-  const { files } = requireBatch(services);
-  if (!(await files.stat(path))) await files.writeBytes(path, await drawThumbnail(state));
-  return { ...facts, thumbnail: path };
-}
-
 /** Long results stay in the log of the run, not in memory. */
 const MAX_RESULT = 20_000;
 
@@ -111,7 +87,7 @@ function short(value: unknown): unknown {
   return text !== undefined && text.length > MAX_RESULT ? `${text.slice(0, 200)}... (${text.length} characters, left out)` : value;
 }
 
-async function runModel(services: Services, task: ModelTask, item: TaskItem): Promise<ModelResult> {
+export async function runTask(services: Services, task: ModelTask, item: TaskItem): Promise<ModelResult> {
   const { files } = requireBatch(services);
   const find = await commandLookup();
   const { name, state, warnings } = await loadModel(services, item.file);
@@ -128,7 +104,8 @@ async function runModel(services: Services, task: ModelTask, item: TaskItem): Pr
   out.changed = !sameFileContent(doc.state, state);
 
   if (task.check) {
-    const { counts, worst } = await check(services, doc, find, task, item, out.changed);
+    const { counts, worst, incomplete } = await check(doc, find, task.check);
+    if (incomplete.length > 0) notes.push(`The check ran out of time for: ${incomplete.join(', ')}`);
     out.findings = counts;
     if (worst.length > 0) out.worst = worst;
     const stop = task.check.stopAt === 'any' ? counts.total : task.check.stopAt === 'high' ? counts.high : 0;
@@ -193,7 +170,7 @@ async function writeExport(services: Services, path: string, result: ExportedFil
 }
 
 /** What a result of model.check says, however much of it there is. */
-export function readFindings(result: unknown): { counts: FindingCounts; worst: NonNullable<ModelResult['worst']> } {
+export function readFindings(result: unknown): { counts: FindingCounts; worst: NonNullable<ModelResult['worst']>; incomplete: string[] } {
   // { findings: 12, high: 1, medium: 4, low: 7, worst: [...] }
   const { findings: total, high = 0, medium = 0, low = 0, worst } = (result ?? {}) as { findings?: unknown; high?: number; medium?: number; low?: number; worst?: unknown };
   // Not understood must never look like nothing found.
@@ -201,6 +178,7 @@ export function readFindings(result: unknown): { counts: FindingCounts; worst: N
   const findings = Array.isArray(worst) ? (worst as { rule?: string; severity?: string; message?: string; a?: { object?: string } }[]) : [];
   return {
     counts: { total, high, medium, low },
+    incomplete: (result as { incomplete?: string[] }).incomplete ?? [],
     worst: ['high', 'medium', 'low']
       .flatMap((severity) => findings.filter((f) => f.severity === severity))
       .slice(0, 3)
@@ -208,20 +186,10 @@ export function readFindings(result: unknown): { counts: FindingCounts; worst: N
   };
 }
 
-export const NO_CHECK = 'model.check is not part of this Lowpo';
-
-async function check(services: Services, doc: HeadlessDocument, find: CommandLookup, task: ModelTask, item: TaskItem, changed: boolean) {
-  const def = find('model.check');
-  if (!def) throw new Error(NO_CHECK);
-  let file = item.file;
-  if (changed || fileExtension(file) !== 'lowpo') {
-    if (!task.temp) throw new Error('Checking a changed model needs a temporary folder');
-    // The name counts for the naming rules, so it stays; the folder is its own.
-    file = `${task.temp}/${crypto.randomUUID()}/${fileStem(item.file)}.lowpo`;
-    await requireBatch(services).files.writeText(file, serializeProject(doc.doc, { compact: true }));
-  }
+async function check(doc: HeadlessDocument, find: CommandLookup, { params }: CheckSpec) {
   try {
-    return readFindings(await doc.run(def, { ...task.check!.params, files: [file] }));
+    // Without `files` it checks the document, so what the steps and the script changed counts.
+    return readFindings(await doc.run(find('model.check')!, params));
   } catch (error) {
     throw new Error(`model.check: ${paramsError(error)}`);
   }

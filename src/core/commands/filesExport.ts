@@ -7,7 +7,7 @@ import { isAbsolutePath, pathKey, resolvePath, slashes } from '../fileJobs/paths
 import { checkTargets, planFiles, targetPath, workerCount, type PlannedFile } from '../fileJobs/plan';
 import { runPool } from '../fileJobs/pool';
 import { requireFileJobs } from '../fileJobs/service';
-import { commandLookup, NO_CHECK, type ModelResult, type TaskItem } from '../fileJobs/task';
+import type { ModelResult, TaskItem } from '../fileJobs/task';
 import { exportFormats, type ExportFormat, type Services } from '../types';
 import { asyncParam, concurrencyParam, exportSchema, filesParam, formatsOf, memoryLimitParam } from './filesRun';
 import { defineCommand } from './registry';
@@ -91,7 +91,6 @@ export const filesExportCommands = [
       const { services } = ctx;
       const { files } = requireBatch(services);
       const jobs = requireFileJobs(services);
-      if (p.check !== 'off' && !(await commandLookup())('model.check')) throw new Error(NO_CHECK);
       const planned = await planFiles(services, p.files);
       if (planned.length === 0) throw new Error('No model files found');
       const formats = formatsOf(p.format);
@@ -119,15 +118,13 @@ export const filesExportCommands = [
         const found: { file: string; high: number; medium: number; low: number; worst?: unknown }[] = [];
         let done = planned.length - items.length;
         progress.step(done);
-        const temp = p.check === 'off' ? undefined : await jobs.tempFolder();
         try {
           await runPool(
             services,
             {
-              op: 'model',
               animations: p.animations,
               dryRun: p.dryRun,
-              ...(temp === undefined ? {} : { temp, check: { params: p.checkParams ?? {}, stopAt: p.check === 'fail' ? 'high' : null } }),
+              ...(p.check === 'off' ? {} : { check: { params: p.checkParams ?? {}, stopAt: p.check === 'fail' ? 'high' : null } }),
             },
             items.map(({ file, exports }) => ({ file, exports })),
             {
@@ -170,7 +167,6 @@ export const filesExportCommands = [
             },
           );
         } finally {
-          if (temp !== undefined) await jobs.removeTemp(temp).catch(() => undefined);
           // Also after a cancellation: what was written is not written again.
           if (folder !== null && !p.dryRun && exported.length > 0) {
             // Sorted, so that the same exports give the same file.

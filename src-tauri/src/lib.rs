@@ -216,8 +216,6 @@ pub fn run() {
       file_jobs::file_jobs_read,
       file_jobs::file_jobs_copy,
       file_jobs::file_jobs_hash,
-      file_jobs::file_jobs_temp,
-      file_jobs::file_jobs_remove_temp,
       file_jobs::file_jobs_data_path,
       file_locks::file_locks_take,
       file_locks::file_locks_release,

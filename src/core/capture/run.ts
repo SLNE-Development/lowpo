@@ -56,6 +56,8 @@ export async function singleTarget(ctx: CommandContext, file: string | undefined
 export interface Progress {
   /** Throws when the user or an agent cancelled the job. */
   step(done: number, current?: string): void;
+  /** Aborted when the job is cancelled, for work that is not done step by step. */
+  readonly signal: AbortSignal;
 }
 
 /**
@@ -65,13 +67,14 @@ export interface Progress {
 export async function asJob<T extends object>(ctx: CommandContext, init: { kind: JobKind; title: string; detail?: string; total: number; background?: boolean }, work: (progress: Progress) => Promise<T>): Promise<T | { jobId: string; total: number }> {
   const { jobs } = ctx.services;
   if (init.background && !jobs) throw new Error('"async" needs the job list of the app');
-  let cancelled = false;
-  const job = jobs?.start({ kind: init.kind, title: init.title, detail: init.detail, total: init.total, origin: 'agent', cancel: () => void (cancelled = true) });
+  const abort = new AbortController();
+  const job = jobs?.start({ kind: init.kind, title: init.title, detail: init.detail, total: init.total, origin: 'agent', cancel: () => abort.abort() });
   const run = async (): Promise<T> => {
     try {
       const result = await work({
+        signal: abort.signal,
         step(done, current) {
-          if (cancelled) throw new Error('Cancelled');
+          if (abort.signal.aborted) throw new Error('Cancelled');
           job?.progress(done, init.total, current);
         },
       });
@@ -79,7 +82,7 @@ export async function asJob<T extends object>(ctx: CommandContext, init: { kind:
       job?.finish(rest);
       return result;
     } catch (error) {
-      if (cancelled) job?.cancelled();
+      if (abort.signal.aborted) job?.cancelled();
       else job?.fail(error);
       throw error;
     }

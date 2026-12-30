@@ -13,6 +13,8 @@ interface Piece {
   loop: number[];
   /** The old face this is (part of), or -1 for a face merged from several. */
   source: number;
+  /** A merged face: the first of its old faces, whose material and named selections it takes. */
+  like?: number;
   merged: boolean;
   /** Fewer than three corners are left. */
   dead?: boolean;
@@ -150,7 +152,7 @@ function dissolve(mesh: PolyMesh, edges: readonly Edge[], remove: readonly numbe
   mesh.faces.forEach((face, f) => {
     const first = groupOf.get(f);
     if (first === undefined) pieces.push({ loop: [...face], source: f, merged: false });
-    else if (first === f) pieces.push({ loop: loops.get(f)!, source: -1, merged: true });
+    else if (first === f) pieces.push({ loop: loops.get(f)!, source: -1, like: f, merged: true });
   });
 
   // Vertices taken out of faces, with the marks that their two remaining edges pass on to the edge that joins their neighbours.
@@ -230,7 +232,7 @@ function dissolve(mesh: PolyMesh, edges: readonly Edge[], remove: readonly numbe
   const sourceFaces = kept.map((piece) => piece.source);
   return {
     mesh: dropped.mesh,
-    sources: () => copiedSources(keptVertices(dropped.remap), sourceFaces),
+    sources: () => ({ ...copiedSources(keptVertices(dropped.remap), sourceFaces), like: kept.map((piece) => piece.like ?? -1) }),
     ...(edgeOverrides ? { edgeOverrides } : {}),
     faces: kept.flatMap((piece, i) => (piece.merged ? [i] : [])),
     skipped: skipped.sort((a, b) => a[0] - b[0] || a[1] - b[1]),

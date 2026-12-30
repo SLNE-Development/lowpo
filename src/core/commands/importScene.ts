@@ -6,6 +6,7 @@ import { ASSET_ID_SEPARATOR, combine, syncInstance } from '../assets/model';
 import { isMinecraft } from '../formats';
 import { transformMatrix } from '../modifiers/boolean';
 import { copyModifiers } from '../modifiers/copy';
+import { hasTarget, textureOf, withTarget } from '../modifiers/kinds';
 import {
   MAX_TEXTURE_BASE64,
   MAX_TEXTURE_SIZE,
@@ -298,7 +299,7 @@ function addAssets(
  * unwrapping, so a mesh that differs in either is not the same asset. Marks are stored sorted and unique, so lists compare directly.
  */
 function sameMesh(a: AssetDef['mesh'], b: AssetDef['mesh']): boolean {
-  const key = (m: AssetDef['mesh']) => JSON.stringify([m.positions, m.faces, m.uvs ?? null, m.seams ?? null, m.sharp ?? null]);
+  const key = (m: AssetDef['mesh']) => JSON.stringify([m.positions, m.faces, m.uvs ?? null, m.seams ?? null, m.sharp ?? null, m.colors ?? null]);
   return a === b || key(a) === key(b);
 }
 
@@ -400,9 +401,10 @@ export function addImported(state: DocState, scene: ImportedScene, fallbackName:
   const minecraft = isMinecraft(state);
   const reuse = options.reuseMaterials ?? true;
 
-  // Minecraft models have neither empties, armatures nor parents.
-  const usable = minecraft ? scene.objects.filter((o) => !o.empty && !o.armature) : scene.objects;
-  const sources = scene.keepEmptyGroups ? usable : usable.filter((o) => o.mesh.faces.length > 0 || o.empty || o.armature);
+  // Minecraft models have neither empties, armatures, paths nor parents.
+  const isPath = (o: ImportedScene['objects'][number]) => o.curve !== undefined && o.curve.surface === undefined;
+  const usable = minecraft ? scene.objects.filter((o) => !o.empty && !o.armature && !isPath(o)) : scene.objects;
+  const sources = scene.keepEmptyGroups ? usable : usable.filter((o) => o.mesh.faces.length > 0 || o.empty || o.armature || o.curve);
   if (sources.length === 0) throw new Error('The file contains no meshes, so there is nothing to import');
 
   // Asset definitions first: one the document already has brings no materials of its own.
@@ -520,7 +522,7 @@ export function addImported(state: DocState, scene: ImportedScene, fallbackName:
         const exact = decompose(multiply(placement, transformMatrix(source.transform)));
         if (!exact) warnings.push(`"${name}": this placement cannot be expressed exactly for ${cuboid ? 'a Minecraft element' : 'a placed asset'}; position, rotation and scale are approximated`);
         placed = { ...placed, transform: exact ?? combine(placementTransform(options), source.transform) };
-      } else if (source.empty || source.armature) {
+      } else if (source.empty || source.armature || isPath(source)) {
         // An empty has no vertices to bake into: where a placement would shear it, it gets the closest transform.
         placed = { transform: tidyTransform(composeTransform(placementTransform(options), source.transform)), mesh: source.mesh, baked: false };
       } else placed = placeObject(source.transform, source.mesh, placement, isLinked(source) ? placementTransform(options).scale : undefined);
@@ -544,6 +546,7 @@ export function addImported(state: DocState, scene: ImportedScene, fallbackName:
       materialId: (source.material !== null && assets.materialIds[source.material]) || null,
       ...(source.empty ? { empty: source.empty } : {}),
       ...(source.armature ? { armature: source.armature } : {}),
+      ...(source.curve && !minecraft && !placed.baked ? { curve: source.curve } : {}),
       ...(source.meta ? { meta: source.meta } : {}),
     };
     if (definition) {
@@ -570,6 +573,7 @@ export function addImported(state: DocState, scene: ImportedScene, fallbackName:
       // Keys of an object with a parent are in the space of that parent: the placement moves the parent, not them.
       else tracks[object.id] = convertTrack(source.track, factor, report, placement && source.parentKey === undefined ? { matrix: placement, transform: placementTransform(options) } : null);
     }
+    if (placed.baked && source.curve) warnings.push(`"${object.name}" is an ordinary mesh now: the placement was baked into its vertices, so its curve was dropped`);
     if (placed.baked && object.modifiers.length > 0) {
       warnings.push(
         `"${object.name}": this placement (non-uniform or negative scale on a rotated object) has no position / rotation / scale form, so it was baked into the vertices; the object's modifiers now act in that baked space`,
@@ -607,8 +611,8 @@ export function addImported(state: DocState, scene: ImportedScene, fallbackName:
       const copy = idOfKey.get(target) ?? (options.keepOutsideTargets && own(state.objects, target) ? target : null);
       lost ||= copy === null;
       return copy;
-    });
-    if (lost) warnings.push(`"${object.name}": the target of its boolean modifier did not come along, so the modifier has no target now`);
+    }, (texture) => textureOfKey.get(texture) ?? null);
+    if (lost) warnings.push(`"${object.name}": the target of its ${object.modifiers.find(hasTarget)?.type ?? 'boolean'} modifier did not come along, so the modifier has no target now`);
     objects[object.id] = object.modifiers.length > 0 ? { ...object, modifiers } : object;
   });
   if (detached.length > 0) {
@@ -661,11 +665,11 @@ export function addImported(state: DocState, scene: ImportedScene, fallbackName:
 
 /**
  * Materials and textures of a document as an importer's scene holds them (maps by index). `materialIds` /
- * `textureIds` pick them; without `textureIds` the textures those materials use.
+ * `textureIds` pick them; without `textureIds` the textures those materials use and `also`.
  */
-function indexAssets(state: DocState, materialIds: readonly string[], textureIds?: readonly string[]) {
+function indexAssets(state: DocState, materialIds: readonly string[], textureIds?: readonly string[], also: readonly string[] = []) {
   const picked = materialIds.map((id) => state.materials[id]);
-  const textureKeys = [...(textureIds ?? new Set(picked.flatMap((m) => Object.values(m.maps))))].filter((id) => own(state.textures, id));
+  const textureKeys = [...(textureIds ?? new Set([...picked.flatMap((m) => Object.values(m.maps)), ...also]))].filter((id) => own(state.textures, id));
   const textureIndex = new Map(textureKeys.map((id, index) => [id, index]));
   const textures = textureKeys.map((key) => {
     const { id: _id, ...texture } = state.textures[key];
@@ -702,6 +706,7 @@ export function projectToScene(state: DocState, only?: ReadonlySet<string>): Imp
     state,
     Object.keys(state.materials).filter((id) => !only || used.has(id)),
     only ? undefined : Object.keys(state.textures),
+    chosen.flatMap((o) => o.modifiers.flatMap((m) => textureOf(m) ?? [])),
   );
   const materialIndex = new Map(assets.materialKeys.map((id, index) => [id, index]));
 
@@ -737,7 +742,7 @@ export function projectToScene(state: DocState, only?: ReadonlySet<string>): Imp
       ...shadingFields(object),
       visible: object.visible,
       // A target that is gone already did nothing; it is not something a copy loses.
-      modifiers: object.modifiers.map((m) => (m.type === 'boolean' && m.targetId !== null && !own(state.objects, m.targetId) ? { ...m, targetId: null } : m)),
+      modifiers: object.modifiers.map((m) => withTarget(m, (target) => (own(state.objects, target) ? target : null))),
       key: object.id,
       material: object.materialId === null ? null : (materialIndex.get(object.materialId) ?? null),
       group: object.groupId === null ? null : (groupIndex.get(object.groupId) ?? null),
@@ -746,6 +751,7 @@ export function projectToScene(state: DocState, only?: ReadonlySet<string>): Imp
       ...(object.parentId !== undefined && object.parentBone !== undefined ? { parentBone: object.parentBone } : {}),
       ...(object.empty ? { empty: object.empty } : {}),
       ...(object.armature ? { armature: object.armature } : {}),
+      ...(object.curve ? { curve: object.curve } : {}),
       ...(object.skin ? { skinKey: object.skin.armatureId } : {}),
       ...(object.meta ? { meta: object.meta } : {}),
       ...(object.asset ? { asset: object.asset } : {}),

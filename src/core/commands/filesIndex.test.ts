@@ -72,7 +72,7 @@ describe('files.index, files.search, files.similar', () => {
     t.disk.set('/art/props/ball.lowpo', { data: testModel(testBox('Cube')), modified: 7777 });
     t.disk.set('/art/props/broken.lowpo', { data: '{}', modified: 1 });
     t.disk.delete('/art/furniture/throne.lowpo');
-    expect(await t.run('files.index', { files: ['/art'], concurrency: 2 })).toMatchObject({ files: 5, read: 2, removed: 1, failed: [{ file: '/art/props/broken.lowpo' }] });
+    expect(await t.run('files.index', { files: ['/art'] })).toMatchObject({ files: 5, read: 2, removed: 1, failed: [{ file: '/art/props/broken.lowpo' }] });
     const { models } = await t.run('files.search', { tag: 'demo', maxTriangles: 12 });
     expect(models).toMatchObject([{ file: '/art/props/ball.lowpo', triangles: 12, size: [1, 1, 1] }]);
     const picture = await decodePng(t.disk.get(models[0].thumbnail)!.data as Uint8Array<ArrayBuffer>);

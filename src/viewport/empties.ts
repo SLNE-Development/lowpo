@@ -1,6 +1,7 @@
 // How empties look: an empty has no geometry of its own, so the viewport draws a marker made of thin bars. It goes
 // through the same path as every mesh (geometry store, selection colours) and its faces are what a click hits.
-import type { EmptyDisplay, PolyMesh, Vec3 } from '../core/types';
+import { sampleCurve } from '../core/curve';
+import type { Curve, EmptyDisplay, PolyMesh, Vec3 } from '../core/types';
 
 /** Half the thickness of a bar, as a share of the size: wide enough to click on. */
 const BAR = 0.015;
@@ -73,6 +74,25 @@ function build({ display, size }: EmptyDisplay): PolyMesh {
 }
 
 const built = new WeakMap<EmptyDisplay, PolyMesh>();
+
+const paths = new WeakMap<Curve, PolyMesh>();
+
+/** The marker of a curve that is only a path: thin bars along it and a small cube at every control point. */
+export function curveMarker(curve: Curve): PolyMesh {
+  let mesh = paths.get(curve);
+  if (mesh) return mesh;
+  const { points } = sampleCurve(curve);
+  const [min, max] = [0, 1].map((side) => [0, 1, 2].map((axis) => Math[side === 0 ? 'min' : 'max'](...points.map((p) => p[axis]))));
+  const half = (Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) || 1) * 0.004;
+  const out = new Bars();
+  for (let i = 0; i < points.length - (curve.closed ? 0 : 1); i++) {
+    const next = points[(i + 1) % points.length];
+    if (Math.hypot(next[0] - points[i][0], next[1] - points[i][1], next[2] - points[i][2]) > 0) out.bar(points[i], next, half);
+  }
+  for (const { position: [x, y, z] } of curve.points) out.bar([x, y - 2.5 * half, z], [x, y + 2.5 * half, z], 2.5 * half);
+  paths.set(curve, (mesh = { positions: out.positions, faces: out.faces }));
+  return mesh;
+}
 
 /** The marker of an empty (the same mesh object as long as its display does not change). */
 export function emptyMarker(empty: EmptyDisplay): PolyMesh {

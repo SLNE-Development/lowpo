@@ -4,7 +4,9 @@ import { defaultMaterial, materialAlpha } from '../core/materials';
 import { cornerNormals, needsCornerNormals, vertexNormals } from '../core/mesh/normals';
 import { faceNormal } from '../core/mesh/polymesh';
 import type { DocState, ExportResult, ImportedScene, Material, PolyMesh, Texture, TextureSlot } from '../core/types';
-import { FileError } from './bytes';
+import { libraryNames, parseMtl, type SideFile } from '../core/mtl';
+import { FileError, fromBase64 } from './bytes';
+import { imageSize, sniffImage } from './imageInfo';
 import type { ImageOps } from './imageOps';
 import { sanitizeFileName, uniqueFileName } from './names';
 import { fallbackMaterial, hexToRgb, worldMesh, type ExportItem } from './scene';
@@ -201,10 +203,10 @@ interface Part {
 
 /**
  * Reads an OBJ file: one object per `o` / `g` section and material. Polygons and per-corner UVs are kept.
- * The material library is a separate file a single-file import cannot see, so materials come in by name
- * only (default values), which keeps the assignment.
+ * The material library and its images are separate files (`files`, see core/mtl.ts); a material that is in none
+ * of them comes in by name only (default values), which keeps the assignment.
  */
-export function parseObj(text: string, fallbackName: string): ImportedScene {
+export function parseObj(text: string, fallbackName: string, files: readonly SideFile[] = []): ImportedScene {
   const v: number[] = [];
   const vt: number[] = [];
   const parts = new Map<string, Part>();
@@ -334,9 +336,10 @@ export function parseObj(text: string, fallbackName: string): ImportedScene {
         smooth = rest !== 'off' && rest !== '0' && rest !== '';
         break;
       case 'mtllib':
-        warnings.push(
-          `The materials of this OBJ are in the separate file "${rest}", which a single-file import does not read. Materials were created by name with default values; textures were not imported.`,
-        );
+        for (const library of libraryNames(`mtllib ${rest}`)) {
+          if (files.some((file) => file.name === library)) continue;
+          warnings.push(`The materials of this OBJ are in the separate file "${library}", which was not found or not given. Materials were created by name with default values; textures were not imported.`);
+        }
         break;
       default:
         break;
@@ -347,16 +350,50 @@ export function parseObj(text: string, fallbackName: string): ImportedScene {
 
   const scene: ImportedScene = { objects: [], groups: [], materials: [], textures: [], warnings };
   const materialIndex = new Map<string, number>();
+  const objectIndex = new Map<string, number>();
+  const library = new Map(files.filter((file) => /\.mtl$/i.test(file.name)).flatMap((file) => parseMtl(new TextDecoder().decode(fromBase64(file.base64)))).map((m) => [m.name, m]));
+  const textureIndex = new Map<string, number | null>();
+  /** The image as a texture of the scene, once per file; null if it cannot be used. */
+  const textureOf = (name: string): number | null => {
+    let index = textureIndex.get(name);
+    if (index === undefined) {
+      const file = files.find((f) => f.name === name);
+      const bytes = file && fromBase64(file.base64);
+      const mimeType = bytes && sniffImage(bytes);
+      const size = bytes && imageSize(bytes);
+      index = file && mimeType && size ? scene.textures.push({ name: name.replace(/^.*[\\/]/, ''), mimeType, data: file.base64, ...size }) - 1 : null;
+      if (index === null) warnings.push(`The image "${name}" was ${file ? 'not imported: it is not a PNG, JPEG or WebP file' : 'not found or is not a PNG, JPEG or WebP file'}`);
+      textureIndex.set(name, index);
+    }
+    return index;
+  };
+  const materialNamed = (written: string): ImportedScene['materials'][number] => {
+    const name = realNames.get(written) ?? written;
+    const known = library.get(written);
+    if (!known) return { ...defaultMaterial, name, maps: {}, nameOnly: true };
+    const maps: Partial<Record<TextureSlot, number>> = {};
+    for (const [slot, file] of Object.entries(known.maps) as [TextureSlot, string][]) {
+      const index = textureOf(file);
+      if (index !== null) maps[slot] = index;
+    }
+    // Lowpo writes the alpha of an image a second time, for readers that take no alpha channel; the image itself has it.
+    if (known.alphaImage && (maps.baseColor === undefined || scene.textures[maps.baseColor].mimeType === 'image/jpeg')) {
+      warnings.push(`The transparency image "${known.alphaImage}" of the material "${name}" was not merged into its base colour image, which has no alpha channel`);
+    }
+    return { ...known.values, name, maps };
+  };
   for (const p of parts.values()) {
     if (p.faces.length === 0) continue;
     let material: number | null = null;
     if (p.material !== null && !noMaterial.has(p.material)) {
-      material = materialIndex.get(p.material) ?? scene.materials.push({ ...defaultMaterial, name: realNames.get(p.material) ?? p.material, maps: {}, nameOnly: true }) - 1;
+      material = materialIndex.get(p.material) ?? scene.materials.push(materialNamed(p.material)) - 1;
       materialIndex.set(p.material, material);
     }
     const mesh: PolyMesh = p.hasUvs ? { positions: p.positions, faces: p.faces, uvs: p.uvs } : { positions: p.positions, faces: p.faces };
+    if (!objectIndex.has(p.name)) objectIndex.set(p.name, objectIndex.size);
     scene.objects.push({
       name: p.name,
+      part: objectIndex.get(p.name)!,
       mesh,
       transform: { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] },
       smooth: p.smooth,

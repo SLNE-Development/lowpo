@@ -41,6 +41,7 @@ fn place_model_checks_the_path_and_params_before_reading() {
     ("name", json!(5), "\"name\" must be a non-empty string"),
     ("reuseMaterials", json!("yes"), "\"reuseMaterials\" must be true or false"),
     ("hierarchy", json!("bones"), "\"hierarchy\" must be \"auto\", \"objects\" or \"groups\""),
+    ("materials", json!("one"), "\"materials\" must be \"split\" or \"faces\""),
     ("documentId", json!(1), "\"documentId\" must be a non-empty string"),
     ("postion", json!([0, 0, 0]), "Unknown parameter \"postion\" for scene_place_model"),
   ] {
@@ -81,7 +82,7 @@ fn place_model_forwards_the_file_and_the_placement() {
   let mock = Mock::new();
   let args = json!({
     "path": model, "position": [1, 0.5, -2], "rotation": [0, 90, 0], "scale": [1, 2, 1], "groupId": "Furniture",
-    "name": " Chair 1 ", "reuseMaterials": false, "hierarchy": "objects", "documentId": "doc2"
+    "name": " Chair 1 ", "reuseMaterials": false, "hierarchy": "objects", "materials": "faces", "documentId": "doc2"
   });
   assert!(!call(&mock, "scene_place_model", args).is_error);
   assert_eq!(
@@ -89,7 +90,7 @@ fn place_model_forwards_the_file_and_the_placement() {
     json!({
       "format": "glb", "name": "Dining Chair.GLB", "base64": "AQID", "position": [1, 0.5, -2], "rotation": [0, 90, 0],
       "scale": [1, 2, 1], "groupId": "Furniture", "groupName": "Chair 1", "reuseMaterials": false,
-      "hierarchy": "objects", "documentId": "doc2"
+      "hierarchy": "objects", "materials": "faces", "documentId": "doc2"
     })
   );
 
@@ -316,6 +317,29 @@ fn file_export_forwards_animations_and_returns_warnings() {
   // No warnings from the editor, none in the result.
   let plain = call(&Mock::new(), "file_export", json!({ "path": dir.path("plain.glb") }));
   assert!(plain.value.get("warnings").is_none(), "{}", plain.value);
+  assert!(plain.value.get("check").is_none(), "{}", plain.value);
+}
+
+#[test]
+fn file_export_forwards_the_check() {
+  let dir = TempDir::new("file-export-check");
+  let found = json!({ "high": 1, "medium": 0, "low": 0, "findings": [{ "rule": "coplanar" }] });
+  let reply = found.clone();
+  let mock = Mock::with(move |command, _| {
+    (command == "export.file").then(|| Ok(json!({ "format": "glb", "base64": "AQIDBA==", "check": reply })))
+  });
+  let glb = dir.path("house.glb");
+  let output = call(&mock, "file_export", json!({ "path": glb, "check": "warn" }));
+  assert!(!output.is_error, "{}", output.value);
+  assert_eq!(output.value["check"], found);
+  assert_eq!(params_of(&mock, "export.file")["check"], "warn");
+
+  // An export that is refused writes nothing.
+  let refusing = Mock::with(|command, _| (command == "export.file").then(|| Err("Not exported, the check found 1 serious error".into())));
+  let refused = dir.path("refused.glb");
+  assert!(error_of(&call(&refusing, "file_export", json!({ "path": refused, "check": "fail" }))).contains("Not exported"));
+  assert!(!std::path::Path::new(&refused).exists());
+  assert!(error_of(&call(&Mock::new(), "file_export", json!({ "path": glb, "check": "yes" }))).contains("\"check\" must be"));
 }
 
 #[test]
@@ -423,6 +447,17 @@ fn file_import_and_open_forward_the_document() {
       json!({ "format": "glb", "name": "tank.glb", "base64": "CQkJCQ==", "hierarchy": hierarchy })
     );
   }
+  let faces = Mock::new();
+  assert!(!call(&faces, "file_import", json!({ "path": nodes, "materials": "faces" })).is_error);
+  assert_eq!(params_of(&faces, "import.file")["materials"], "faces");
+  // An .obj comes with its path, from which the editor reads the .mtl.
+  let obj = dir.file("wall.obj", [9u8; 4]);
+  for tool in ["file_import", "scene_place_model"] {
+    let mock = Mock::new();
+    assert!(!call(&mock, tool, json!({ "path": obj })).is_error);
+    assert_eq!(params_of(&mock, "import.file")["path"], json!(obj));
+  }
+
   let message = error_of(&call(&mock, "file_import", json!({ "path": nodes, "hierarchy": "bones" })));
   assert!(message.contains("\"hierarchy\" must be"), "{message}");
 

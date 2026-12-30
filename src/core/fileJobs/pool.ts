@@ -1,9 +1,12 @@
 // Runs one task over many files: in this process, or handed out to worker processes. A file that fails, or takes its
 // process down with it, does not stop the others.
+// Not the pool of core/batch/run.ts: that one runs pure functions of a file's bytes in web workers and is the faster
+// choice for them (checks, the index). Any command or script needs the whole app around it (services, the script
+// sandbox, Python, the file system), and only a process can be given a memory limit.
 import type { Services } from '../types';
 import { paramsError } from './errors';
 import type { WorkerProcess } from './service';
-import { runTask, type Task, type TaskItem } from './task';
+import { runTask, type ModelTask as Task, type TaskItem } from './task';
 import type { WorkerAnswer, WorkerRequest } from './worker';
 
 export interface Outcome {

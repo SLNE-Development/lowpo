@@ -36,6 +36,25 @@ describe('shownMaterialId', () => {
   });
 });
 
+describe('assignMaterial', () => {
+  it('gives the material to the faces selected in edit mode, else to the object', async () => {
+    const { execute, selectDocState, useApp } = await import('../app/store');
+    const { id } = (await execute('scene.add_primitive', { type: 'cube' })) as { id: string };
+    const { id: red } = (await execute('material.create', { name: 'Red' })) as { id: string };
+    const object = () => selectDocState(useApp.getState()).objects[id];
+    await execute('edit.enter', { id });
+    await execute('edit.set_element_mode', { mode: 'face' });
+    await execute('mesh.select', { indices: [1] });
+    await ui.assignMaterial(red);
+    expect(object().materialId).toBeNull();
+    expect(object().mesh.faceMaterials).toEqual([null, red, null, null, null, null]);
+    await execute('mesh.select_none');
+    await ui.assignMaterial(red);
+    expect(object().materialId).toBe(red);
+    expect(object().mesh.faceMaterials).toBeUndefined();
+  });
+});
+
 describe('dragging a material', () => {
   const event = (data: Record<string, string>) =>
     ({ dataTransfer: { types: Object.keys(data), getData: (type: string) => data[type] ?? '' } }) as unknown as { dataTransfer: DataTransfer };

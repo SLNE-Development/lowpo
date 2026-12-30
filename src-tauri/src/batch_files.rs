@@ -118,8 +118,9 @@ pub async fn batch_stat(path: String) -> Option<BatchFile> {
 /// AI clients.
 const TEXT_EXTENSIONS: [&str; 10] = ["lowpo", "json", "obj", "mtl", "gltf", "svg", "csv", "tsv", "md", "py"];
 const TEXT_WRITE_EXTENSIONS: [&str; 8] = ["lowpo", "json", "obj", "mtl", "gltf", "csv", "tsv", "md"];
-const BYTES_EXTENSIONS: [&str; 10] = ["glb", "gltf", "obj", "stl", "ply", "fbx", "png", "jpg", "jpeg", "webp"];
-const BYTES_WRITE_EXTENSIONS: [&str; 10] = ["glb", "stl", "ply", "fbx", "usdz", "png", "jpg", "jpeg", "webp", "gif"];
+const BYTES_EXTENSIONS: [&str; 12] = ["lowpo", "mtl", "glb", "gltf", "obj", "stl", "ply", "fbx", "png", "jpg", "jpeg", "webp"];
+/// `bak`: the copy of a model file from before its repair.
+const BYTES_WRITE_EXTENSIONS: [&str; 11] = ["bak", "glb", "stl", "ply", "fbx", "usdz", "png", "jpg", "jpeg", "webp", "gif"];
 
 fn require(path: &str, allowed: &[&str]) -> Result<(), String> {
   if !Path::new(path).is_absolute() {

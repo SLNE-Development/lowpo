@@ -108,6 +108,7 @@ export const preferencesSchema = z.object({
   subdivideCuts: z.number().int().min(1).max(10).default(1).describe('Cuts per edge the editor UI subdivides with.'),
   mergeDistance: z.number().min(0).max(10).default(0.0001).describe('Distance in meters below which the editor UI merges vertices ("Merge by distance").'),
   newObjectSize: z.number().min(0.01).max(100).default(2).describe('Size of objects added from the editor UI menu: the edge length of a cube or plane; other shapes scale with it (2 = default size). Free documents.'),
+  generatorFiles: z.array(z.string().min(1).max(4096)).max(200).default([]).describe('Registered generator files (.js); see generator_register and generator_unregister.'),
   newObjectSmooth: z.boolean().default(false).describe('Objects added from the editor UI menu start with smooth shading.'),
   // Defaults of the paint, pixel, UV, library, render and bake tools and of Minecraft (src/core/workDefaults.ts).
   ...texturePreferenceFields,
@@ -126,7 +127,7 @@ export const defaultPreferences: Preferences = preferencesSchema.parse({});
 /** Kept by `preferences.reset`: what the user made, not how they set the app up. */
 export const keptOnReset = ['customThemes', 'cameraAngles', 'displayPresets'] as const;
 /** Preferences that hold a path of this machine: chosen, not set. Never exported or imported, and not reset by "reset all". */
-export const pathPreferences: readonly string[] = ['minecraftAssets', 'previewSkin'];
+export const pathPreferences: readonly string[] = ['minecraftAssets', 'previewSkin', 'generatorFiles'];
 export const keptLimits = { customThemes: MAX_CUSTOM_THEMES, cameraAngles: MAX_CAMERA_ANGLES, displayPresets: MAX_DISPLAY_PRESETS };
 
 /** Parses stored preferences. Unknown or invalid fields fall back to their defaults one by one. */

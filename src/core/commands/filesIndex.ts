@@ -1,15 +1,16 @@
 // The index of all models: files.index, files.search, files.similar.
 import { z } from 'zod';
 import { requireBatch } from '../batch/load';
-import type { ModelFacts } from '../fileJobs/facts';
+import { runFileTask } from '../batch/run';
+import '../batch/tasks';
+import type { IndexResult } from '../fileJobs/indexTask';
 import { isModel, matchWords, ModelIndex, wordsOf, type IndexEntry, type ModelEntry } from '../fileJobs/index';
 import { asJob } from '../fileJobs/job';
 import { shapeDistance } from '../fileJobs/measure';
 import { isAbsolutePath, pathBelow, pathKey, patternRoot, slashes } from '../fileJobs/paths';
-import { planFiles, workerCount } from '../fileJobs/plan';
-import { runPool } from '../fileJobs/pool';
+import { planFiles } from '../fileJobs/plan';
 import { requireFileJobs } from '../fileJobs/service';
-import { asyncParam, concurrencyParam, filesParam, memoryLimitParam } from './filesRun';
+import { asyncParam, filesParam } from './filesRun';
 import { defineCommand, type CommandContext } from './registry';
 
 const indexParam = z
@@ -35,8 +36,6 @@ interface RefreshOptions {
   files: readonly string[];
   thumbnails: boolean;
   tags?: readonly string[];
-  concurrency?: number;
-  memoryLimit?: number;
 }
 
 /** Reads what is new or changed below `files` into the index, forgets what is gone, and saves it. */
@@ -61,30 +60,38 @@ async function refresh(ctx: CommandContext, index: ModelIndex, options: RefreshO
   step(done);
   // The pictures lie next to the index: "model-index.json" has "model-index-pictures".
   const thumbnails = options.thumbnails ? `${index.path.slice(0, -'.json'.length)}-pictures` : null;
+  const { files } = requireBatch(services);
+  /** Pictures on their way to the disk. Models of the same form share one. */
+  const pictures = new Map<string, Promise<void>>();
   try {
-    await runPool(
-      services,
-      { op: 'index', thumbnails },
-      todo.map((file) => ({ file: file.path })),
-      {
-        workers: workerCount(services, todo.length, options.concurrency, options.memoryLimit),
-        memoryMb: options.memoryLimit,
-        agent: ctx.agent,
-        signal,
-        started: (i) => step(done, todo[i].path),
-        done(i, outcome) {
-          const { path, size, modified } = todo[i];
-          const tags = index.get(path)?.tags;
-          const base = { path, bytes: size, modified, ...(tags ? { tags } : {}) };
-          if (outcome.ok) index.set({ ...base, ...(outcome.result as ModelFacts) });
-          else if (!signal.aborted) {
-            index.set({ ...base, error: outcome.error });
-            failed.push({ file: path, error: outcome.error ?? 'failed' });
+    await runFileTask<IndexResult>(services, 'files.index', todo, { pictures: thumbnails !== null }, {
+      signal,
+      onDone(i, outcome) {
+        const { path, size, modified } = todo[i];
+        const tags = index.get(path)?.tags;
+        const base = { path, bytes: size, modified, ...(tags ? { tags } : {}) };
+        if (outcome.ok) {
+          const { facts, picture } = outcome.value;
+          const file = `${thumbnails}/${facts.hash}.png`;
+          if (picture && !pictures.has(file)) {
+            const written = files.writeBytes(file, picture);
+            // Looked at below; until then a failure must not count as unhandled.
+            written.catch(() => undefined);
+            pictures.set(file, written);
           }
-          step(++done, path);
-        },
+          index.set({ ...base, ...facts, ...(picture ? { thumbnail: file } : {}) });
+        } else {
+          index.set({ ...base, error: outcome.error });
+          failed.push({ file: path, error: outcome.error });
+        }
+        step(++done, path);
       },
-    );
+    });
+    await Promise.all(pictures.values());
+  } catch (error) {
+    // What was read before a cancellation is kept.
+    if (!signal.aborted) throw error;
+    await Promise.allSettled(pictures.values());
   } finally {
     let tagged = false;
     if (options.tags) {
@@ -131,14 +138,12 @@ export const filesIndexCommands = [
     description:
       'Make or refresh the index of model files that files_search and files_similar look in: size (width, height, depth in m), triangles, objects, area, materials, words (names of objects and groups, metadata), form features and a small picture of every model. Only new and changed files are read, so refreshing hundreds of models takes seconds; models that are gone are dropped. ' +
       'tags puts words of your own on all given files (replacing earlier ones; [] removes them). Shows up in the activity list and can be cancelled; what was read is kept. ' +
-      'Returns { index, files, read, unchanged, removed, failed, models, triangles }. Example: { "files": ["C:/game/ArtSource/models"], "concurrency": 4 }.',
+      'Returns { index, files, read, unchanged, removed, failed, models, triangles }. Example: { "files": ["C:/game/ArtSource/models"] }.',
     params: z.object({
       files: filesParam,
       tags: z.array(z.string().min(1).max(60)).max(50).optional(),
       thumbnails: z.boolean().default(true).describe('Pictures (160 x 160 PNG) in a folder next to the index; files_search returns their paths.'),
       index: indexParam,
-      concurrency: concurrencyParam,
-      memoryLimit: memoryLimitParam,
       async: asyncParam,
     }),
     history: false,

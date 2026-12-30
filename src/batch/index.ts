@@ -18,8 +18,8 @@ export function createBatchService(): BatchService | null {
       list: (patterns, extensions) => invoke<BatchFile[]>('batch_list_files', { patterns, extensions }),
       readText: (path) => invoke<string>('batch_read_text', { path }),
       readBytes: async (path) => new Uint8Array(await invoke<ArrayBuffer>('batch_read_bytes', { path })),
-      writeText: (path, contents) => invoke<void>('batch_write_text', { path, contents }),
-      writeBytes: (path, bytes) => invoke<void>('batch_write_bytes', { path, base64: toBase64(bytes) }),
+      writeText: (path, contents, { agent, expected } = {}) => invoke<void>('batch_write_text', { path, contents, agent, expected }),
+      writeBytes: (path, bytes, { agent } = {}) => invoke<void>('batch_write_bytes', { path, base64: toBase64(bytes), agent }),
       stat: (path) => invoke<BatchFile | null>('batch_stat', { path }),
     },
   };

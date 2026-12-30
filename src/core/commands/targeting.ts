@@ -78,6 +78,7 @@ export function targetContext(ctx: CommandContext, documentId: string): CommandC
   return {
     services: ctx.services,
     root: ctx.root ?? ctx,
+    ...(ctx.agent === undefined ? {} : { agent: ctx.agent }),
     get() {
       const app = ctx.get();
       if (app.activeDocId === documentId) return app;

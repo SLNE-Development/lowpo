@@ -1,8 +1,6 @@
 // What a model is like, in numbers: size, triangles, area, and two fingerprints of its shape - one that is only equal
 // for the same faces, one that is close for similar shapes. DOM-free and deterministic.
-import { combine, partMaterial } from '../assets/model';
-import { worldBounds } from '../bounds';
-import { meshMaterials } from '../mesh/faceMaterials';
+import { combine, shownMaterials } from '../assets/model';
 import { triangulateFace } from '../mesh/polymesh';
 import { transformMatrix } from '../modifiers/boolean';
 import { posedMesh } from '../rig/skinning';
@@ -33,12 +31,30 @@ export function triangleCount(state: DocState): number {
 /** Names of the materials that are seen, sorted. */
 export function shownMaterialNames(state: DocState): string[] {
   const names = new Set<string>();
-  for (const { object, mesh } of shownMeshes(state)) {
-    const asset = object.asset && own(state.assets ?? {}, object.asset.id);
-    const ids = asset ? asset.parts.map((part) => partMaterial(part, object.asset?.overrides)) : meshMaterials(mesh, object.materialId);
-    for (const id of ids) if (id !== null && own(state.materials, id)) names.add(state.materials[id].name);
+  for (const { object } of shownMeshes(state)) {
+    for (const id of shownMaterials(state, object)) if (id !== null && own(state.materials, id)) names.add(state.materials[id].name);
   }
   return [...names].sort();
+}
+
+/** World bounding box of everything visible, copies of instance sets included. */
+export function shownBounds(state: DocState): { min: Vec3; max: Vec3 } | null {
+  const min = [Infinity, Infinity, Infinity];
+  const max = [-Infinity, -Infinity, -Infinity];
+  for (const { mesh, places } of shownMeshes(state)) {
+    const p = mesh.positions;
+    for (const place of places) {
+      const m = transformMatrix(place);
+      for (let i = 0; i < p.length; i += 3) {
+        for (let r = 0; r < 3; r++) {
+          const v = m[r * 4] * p[i] + m[r * 4 + 1] * p[i + 1] + m[r * 4 + 2] * p[i + 2] + m[r * 4 + 3];
+          if (v < min[r]) min[r] = v;
+          if (v > max[r]) max[r] = v;
+        }
+      }
+    }
+  }
+  return min[0] <= max[0] ? { min: min as Vec3, max: max as Vec3 } : null;
 }
 
 export interface ShapeMeasure {
@@ -72,10 +88,7 @@ function halton(index: number, base: number): number {
 }
 
 export function measureShape(state: DocState): ShapeMeasure {
-  const bounds = worldBounds(
-    state,
-    state.order.filter((id) => state.objects[id].visible),
-  );
+  const bounds = shownBounds(state);
   const min: Vec3 = bounds?.min ?? [0, 0, 0];
   const corners: number[] = [];
   /** Sum of the triangles' areas up to and with each one. */

@@ -12,6 +12,15 @@ export interface BatchFile {
   modified: number;
 }
 
+export interface WriteOptions {
+  /** Replace the file even if it changed on disk since it was read (see `guardedBatch`). */
+  overwrite?: boolean;
+  /** Who writes: a file somebody else has locked is refused. */
+  agent?: string;
+  /** The `modified` the file must still have; 0 = it must not exist. */
+  expected?: number;
+}
+
 export interface BatchFileService {
   /**
    * The files that `patterns` name, sorted by path, each once. A pattern is an absolute path of a file, of a folder
@@ -23,8 +32,8 @@ export interface BatchFileService {
   readText(path: string): Promise<string>;
   readBytes(path: string): Promise<Uint8Array>;
   /** Writes a text file (a .lowpo is compressed when large), creating folders; the file is replaced as a whole or not at all. */
-  writeText(path: string, text: string): Promise<void>;
-  writeBytes(path: string, bytes: Uint8Array): Promise<void>;
+  writeText(path: string, text: string, options?: WriteOptions): Promise<void>;
+  writeBytes(path: string, bytes: Uint8Array, options?: Pick<WriteOptions, 'agent'>): Promise<void>;
   /** Null for a file that does not exist. */
   stat(path: string): Promise<BatchFile | null>;
 }

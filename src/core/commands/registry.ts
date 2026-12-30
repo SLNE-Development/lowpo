@@ -19,6 +19,8 @@ export interface CommandContext {
   services: Services;
   /** The context a document-targeted one was made from (targeting.ts). */
   root?: CommandContext;
+  /** The name an AI client gave itself (`agent` of the call): file locks and history.undo_agent go by it. */
+  agent?: string;
 }
 
 /**

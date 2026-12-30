@@ -44,9 +44,10 @@ error undoes the whole script and names the line, the command and the object.
 ```python
 from lowpo import cli
 
-report = cli.check("models/", max_findings=5)
+# Parameters have the names the editor's commands give them.
+report = cli.check("models/")
 cli.export("models/", format="obj", output="C:/game/Assets/Models")
-cli.call("files.search", query="chair", max_triangles=2000)
+cli.call("files.search", query="chair", maxTriangles=2000)
 ```
 
 The program is found through `LOWPO_CLI_PATH`, the `PATH` or the usual installation folders.

@@ -15,6 +15,7 @@ import type { Preferences } from './preferences';
 import type { RenderService, RenderSettings } from './render';
 import type { StudioShot, ViewportRenderer } from './studio';
 import type { TextureLibraryService, TextureLink } from './textureLibrary';
+import type { MeshWorkerService } from './mesh/heavy';
 import type { UnwrapRequest } from './mesh/lscmJob';
 import type { AutoWeightsRequest } from './rig/autoWeightsJob';
 
@@ -52,6 +53,16 @@ export interface PolyMesh {
    * in a document.
    */
   readonly normals?: readonly (readonly number[])[];
+  /** Shape keys (core/mesh/shapeKeys.ts), names unique. Absent = none. `positions` is the shape with every value at 0. */
+  readonly shapes?: readonly ShapeKey[];
+}
+
+/** A named variant of a mesh with the same vertices and faces: value 1 adds the whole offset of every vertex. */
+export interface ShapeKey {
+  readonly name: string;
+  readonly value: number;
+  /** xyz per vertex, in the order of `positions`. */
+  readonly offsets: readonly number[];
 }
 
 /** Named face selections: name -> face indices, ascending. */
@@ -174,6 +185,7 @@ export const modifierTypes = [
   'subdivision',
   'array',
   'boolean',
+  'decimate',
   'bevel',
   'solidify',
   'deform',
@@ -243,6 +255,15 @@ export type Modifier =
       readonly targetId: string | null;
       /** 'close': open meshes are closed for the operation; the lids are taken off the object again. Absent = 'error'. */
       readonly openMeshes?: 'error' | 'close';
+    })
+  | (ModifierBase & {
+      readonly type: 'decimate';
+      /** Share of the triangles that stay (0-1); not used while `triangles` is set. */
+      readonly ratio: number;
+      /** Triangles to end with, or null. */
+      readonly triangles: number | null;
+      /** Largest deviation from the shape in local units; 0 = no limit. */
+      readonly maxError: number;
     })
   | (ModifierBase & {
       readonly type: 'bevel';
@@ -683,6 +704,8 @@ export interface ObjectTrack {
   readonly rotation?: readonly Key<Vec3>[];
   readonly scale?: readonly Key<Vec3>[];
   readonly visible?: readonly Key<boolean>[];
+  /** The values of shape keys of the mesh by name; before its first key the first value holds. Only on objects. */
+  readonly shapes?: Readonly<Record<string, readonly Key<number>[]>>;
   /**
    * Per channel: what applies BEFORE its first key. true = the first key's value holds; false = the
    * object's static value. Absent: true for position / rotation / scale, false for visible (core/animation.ts).
@@ -1373,6 +1396,8 @@ export interface Services {
   autoWeights?: AutoWeightsService | null;
   /** Big conformal unwraps as a background job (src/app/uvUnwrap.ts; a stand-in in tests). */
   uvUnwrap?: UvUnwrapService | null;
+  /** Long mesh work outside the main thread (src/app/meshWorker.ts); absent: it is done in the call. */
+  meshWorker?: MeshWorkerService | null;
   /** Model files on disk for commands that work on many of them without opening tabs (src/batch; core/batch/testing.ts in tests). */
   batch?: BatchService | null;
   /** Pictures of any document state, open or not, without the viewport (src/snapshots; core/capture/service.ts). */

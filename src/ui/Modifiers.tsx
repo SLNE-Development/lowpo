@@ -1,6 +1,7 @@
 import { Menu } from '@base-ui/react/menu';
 import { ArrowDown, ArrowUp, Plus, TriangleAlert, X } from 'lucide-react';
 import { selectDocState, useApp } from '../app/store';
+import { meshStats } from '../core/mesh/polymesh';
 import { evaluateObject } from '../core/modifiers/evaluate';
 import { hasTarget } from '../core/modifiers/kinds';
 import { booleanOperations, modifierTypes, type Modifier, type Vec3 } from '../core/types';
@@ -127,6 +128,27 @@ function Params({ objectId, modifier }: { objectId: string; modifier: Modifier }
           })}
         </>
       );
+    case 'decimate': {
+      const byCount = modifier.triangles !== null;
+      return (
+        <>
+          <Row title={t.decimateBy}>
+            <Segmented
+              label={t.decimateBy}
+              value={byCount ? 'count' : 'ratio'}
+              options={(['ratio', 'count'] as const).map((by) => ({ value: by, title: t.decimateModes[by] }))}
+              onChange={(by) => update({ triangles: by === 'ratio' ? null : Math.max(1, meshStats(evaluateObject(selectDocState(useApp.getState()), objectId).mesh).triangles) })}
+            />
+          </Row>
+          {byCount ? (
+            <ScrubField wide label={t.triangles} ariaLabel={t.triangles} color="var(--dim)" value={modifier.triangles ?? 1} step={10} integer min={1} {...scrub((v) => ({ triangles: v }))} />
+          ) : (
+            <ScrubField wide label={t.ratio} ariaLabel={t.ratio} color="var(--dim)" value={modifier.ratio} step={0.005} min={0} max={1} {...scrub((v) => ({ ratio: v }))} />
+          )}
+          <ScrubField wide label={t.maxError} ariaLabel={t.maxError} color="var(--dim)" value={modifier.maxError} length step={0.001} min={0} {...scrub((v) => ({ maxError: v }))} />
+        </>
+      );
+    }
     case 'boolean':
       return (
         <>

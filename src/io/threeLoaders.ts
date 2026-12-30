@@ -227,6 +227,13 @@ export async function readFbx(bytes: Uint8Array<ArrayBuffer>, name: string, hier
     const def = notes?.json.nodes[indexOf(node) ?? -1];
     return notedName(def) || def?.name || node.name;
   };
+  if (notes && notes.shapeValues.size > 0) {
+    root.traverse((node) => {
+      const values = notes.shapeValues.get((node as Object3D & { ID?: number }).ID ?? -1);
+      const influences = (node as Mesh).morphTargetInfluences;
+      if (values && influences) values.forEach((value, i) => (influences[i] = value));
+    });
+  }
   if (notes?.colorAlpha) warnings.push('The alpha of the vertex colours in the FBX file was not imported');
   if (notes?.linearColors) {
     // The loader takes all vertex colours for sRGB.

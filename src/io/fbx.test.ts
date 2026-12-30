@@ -216,6 +216,39 @@ describe('scenes in FBX files', () => {
     expect(new Set(at(byName('Box').mesh))).toEqual(new Set(at(before)));
   });
 
+  it('keep shape keys as blend shapes, animated, also with several materials', async () => {
+    const { id } = await run('scene.add_primitive', { type: 'cube', name: 'Kopf' });
+    await run('shape_key.add', { id, name: 'Smile', offsets: [{ vertex: 0, offset: [0, 0.5, 0] }], value: 0.4 });
+    await run('shape_key.add', { id, name: 'Blink', offsets: [{ vertex: 6, offset: [0.25, 0, 1] }] });
+    const { id: red } = await run('material.create', { name: 'Red', baseColor: '#ff0000' });
+    patch(id, { mesh: { ...byName('Kopf').mesh, faceMaterials: [red, null, null, null, null, red] } });
+    await run('anim.set_range', { fps: 10, frameCount: 20 });
+    await run('shape_key.set_key', { id, frame: 0, values: { Blink: 0 }, interpolation: 'smooth' });
+    await run('shape_key.set_key', { id, frame: 10, values: { Blink: 1 }, interpolation: 'step' });
+    await run('shape_key.set_key', { id, frame: 15, values: { Blink: 0.5 } });
+    const before = state();
+    const { base64 } = await write();
+
+    const root = parse(base64);
+    const mesh = meshes(root)[0];
+    expect(Object.keys(mesh.morphTargetDictionary!)).toEqual(['Smile', 'Blink']);
+    const mixer = new AnimationMixer(root);
+    mixer.clipAction(root.animations[0]).play();
+    const distinct = (points: Vector3[]) => new Set(points.map((p) => p.toArray().map((v) => (Math.round(v * 1e4) / 1e4 || 0).toFixed(4)).join(' ')));
+    for (const frame of [0, 3, 8, 10, 13, 15, 19]) {
+      mixer.setTime(frame / 10);
+      const at = animatedState(before, frame);
+      at.objects[id].mesh.shapes!.forEach((s, i) => expect(mesh.morphTargetInfluences![i]).toBeCloseTo(s.value, 4));
+      expect(distinct(worldPoints(mesh))).toEqual(distinct(expectedPoints(at, id)));
+    }
+
+    app = createAppState();
+    await run('import.file', { format: 'fbx', name: 'kopf.fbx', base64, materials: 'faces' });
+    const { shapes } = byName('Kopf').mesh;
+    expect(shapes!.map(({ name, value }) => [name, value])).toEqual([['Smile', 0.4], ['Blink', 0]]);
+    expect(distinct(expectedPoints(state(), byName('Kopf').id))).toEqual(distinct(expectedPoints(before, id)));
+  });
+
   it('hold textures inside or name the files next to them', async () => {
     await run('scene.add_primitive', { type: 'cube', name: 'Kiste' });
     await run('material.create', { name: 'Holz' });

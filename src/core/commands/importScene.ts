@@ -1,7 +1,7 @@
 // Adding what an importer (or another project file) holds to a document: fresh ids, unique names,
 // references rewired, materials and textures reused where the document already has the same ones,
 // and the whole model placed as a unit. Pure functions, so a command gets one undo step out of them.
-import { countAllKeys, DEFAULT_FPS, DEFAULT_FRAME_COUNT, MAX_KEY_FRAME, MAX_KEYS } from '../animation';
+import { countAllKeys, DEFAULT_FPS, DEFAULT_FRAME_COUNT, mapShapeKeys, MAX_KEY_FRAME, MAX_KEYS } from '../animation';
 import { ASSET_ID_SEPARATOR, combine, syncInstance } from '../assets/model';
 import { isMinecraft } from '../formats';
 import { transformMatrix } from '../modifiers/boolean';
@@ -375,6 +375,7 @@ function convertTrack(track: ObjectTrack, factor: number, report: { merged: bool
     ...(track.rotation ? { rotation: retimeKeys(track.rotation, factor, report, rotation) } : {}),
     ...(track.scale ? { scale: retimeKeys(track.scale, factor, report, scale) } : {}),
     ...(track.visible ? { visible: retimeKeys(track.visible, factor, report, same<boolean>) } : {}),
+    ...mapShapeKeys(track, (keys) => retimeKeys(keys, factor, report, same<number>)),
   };
 }
 

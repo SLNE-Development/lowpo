@@ -1,4 +1,6 @@
 import { instanceWorldTransform } from '../instances/model';
+import { decimate } from '../mesh/decimate';
+import { applyToShapes, shapedMesh } from '../mesh/shapeKeys';
 import { mirrorBoneMap } from '../rig/mirrorNames';
 import { own } from '../state';
 import type { Bone, DocState, Modifier, PolyMesh, SceneObject, Texture, Transform } from '../types';
@@ -97,6 +99,11 @@ function applyResolved(state: DocState, object: SceneObject, mesh: PolyMesh, mod
       const cutter = other.faceMaterials ? { ...other, faceMaterials: other.faceMaterials.map((id) => id ?? target!.object.materialId) } : other;
       return modifier.openMeshes === 'close' ? booleanOpen(mesh, cutter, matrices, modifier.operation) : boolean(mesh, cutter, matrices, modifier.operation);
     }
+    case 'decimate':
+      return decimate(mesh, {
+        ...(modifier.triangles !== null ? { triangles: modifier.triangles } : { ratio: modifier.ratio }),
+        ...(modifier.maxError > 0 ? { maxError: modifier.maxError } : {}),
+      }).mesh;
     case 'bevel':
       return bevelByAngle(mesh, modifier.width, modifier.segments, modifier.angle);
     case 'solidify':
@@ -129,19 +136,41 @@ function readTextures(state: DocState, object: SceneObject): readonly (Texture |
   return object.modifiers.flatMap((m) => (m.enabled && m.type === 'displace' && m.pattern === 'texture' && m.textureId !== null ? [own(state.textures, m.textureId)] : []));
 }
 
-/** Applies one modifier of `object` to `mesh` (in the object's local space). Throws if it cannot be applied. */
-export function applyModifier(state: DocState, object: SceneObject, mesh: PolyMesh, modifier: Modifier): PolyMesh {
+/** Applies one modifier of `object` to `mesh` (in the object's local space), its shape keys included. Throws if it cannot be applied. */
+export function applyModifier(state: DocState, object: SceneObject, mesh: PolyMesh, modifier: Modifier, dropped: string[] = []): PolyMesh {
   const target = hasTarget(modifier) ? resolveTarget(state, object, modifier) : null;
-  return applyResolved(state, object, mesh, modifier, target);
+  const result = applyToShapes(mesh, (m) => applyResolved(state, object, m, modifier, target), modifier.type === 'decimate');
+  dropped.push(...result.dropped);
+  return result.mesh;
+}
+
+/**
+ * The object's mesh after its modifiers WITH its shape keys (values untouched, `positions` = all at 0), for exports that
+ * can hold them. `dropped`: keys a modifier could not keep. Without shape keys simply the evaluated mesh.
+ */
+export function evaluateWithShapes(state: DocState, objectId: string): { mesh: PolyMesh; dropped: string[] } {
+  const object = own(state.objects, objectId);
+  const dropped: string[] = [];
+  if (!object?.mesh.shapes) return { mesh: evaluateObject(state, objectId).mesh, dropped };
+  let mesh = object.mesh;
+  for (const modifier of object.modifiers) {
+    if (!modifier.enabled) continue;
+    try {
+      mesh = applyModifier(state, object, mesh, modifier, dropped);
+    } catch {
+      // Skipped, as in evaluateObject.
+    }
+  }
+  return { mesh, dropped };
 }
 
 /**
  * The object with a modifier baked into it: its new mesh and, for weighted normals (which a stored mesh cannot hold),
- * the shading that shows the same.
+ * the shading that shows the same. `dropped`: shape keys the modifier could not keep.
  */
-export function bakedModifier(state: DocState, object: SceneObject, modifier: Modifier): Pick<SceneObject, 'mesh'> & Partial<SceneObject> {
+export function bakedModifier(state: DocState, object: SceneObject, modifier: Modifier, dropped: string[] = []): Pick<SceneObject, 'mesh'> & Partial<SceneObject> {
   if (modifier.type === 'weighted_normals') return { mesh: object.mesh, smooth: true, ...shadingFields({ autoSmooth: modifier.angle < 180 ? modifier.angle : undefined, weightedNormals: true }) };
-  return { mesh: applyModifier(state, object, object.mesh, modifier) };
+  return { mesh: applyModifier(state, object, object.mesh, modifier, dropped) };
 }
 
 interface CacheEntry {
@@ -188,7 +217,7 @@ function isValid(entry: CacheEntry | undefined, state: DocState, object: SceneOb
 
 /**
  * Evaluates an object's modifier stack. Cached: repeated calls with unchanged inputs return the
- * same `Evaluated` object, and an object without enabled modifiers returns its base mesh itself.
+ * same `Evaluated` object, and an object without enabled modifiers and shape keys returns its base mesh itself.
  * Modifiers that fail (see `errors`) are skipped. Boolean modifiers need `initModifiers()` to have
  * resolved; until then they are skipped with an error, and the next call after it returns a new result.
  */
@@ -198,7 +227,7 @@ export function evaluateObject(state: DocState, objectId: string): Evaluated {
   const enabled = object.modifiers.filter((m) => m.enabled);
   if (enabled.length === 0) {
     let plain = unmodified.get(object.mesh);
-    if (!plain) unmodified.set(object.mesh, (plain = { mesh: object.mesh, errors: {} }));
+    if (!plain) unmodified.set(object.mesh, (plain = { mesh: shapedMesh(object.mesh), errors: {} }));
     return plain;
   }
 
@@ -209,7 +238,7 @@ export function evaluateObject(state: DocState, objectId: string): Evaluated {
       const ready = manifoldReady();
       const targets: Target[] = [];
       const errors: Record<string, string> = {};
-      let mesh = object.mesh;
+      let mesh = shapedMesh(object.mesh);
       for (const modifier of enabled) {
         let target: Target | null = null;
         if (hasTarget(modifier)) targets.push((target = resolveTarget(state, object, modifier)));

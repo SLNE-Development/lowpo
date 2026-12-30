@@ -100,10 +100,6 @@ function ignoredFeatures(json: Json, fallbackName: string, readsSkins: boolean):
   const skins = list(json.skins).length;
   if (skins > 0 && !readsSkins) warn(skinned.length > 0 ? skinned : names(json.skins), () => `Skipped ${skins} skin(s): bones and weights cannot be imported, so meshes stay in their bind pose`);
   warn(
-    meshesWith((primitive) => list(primitive?.targets).length > 0),
-    (n) => `Skipped the morph targets (shape keys) of ${n} mesh(es)`,
-  );
-  warn(
     meshesWith((primitive) => [0, 1, 2, 3].includes(primitive?.mode)),
     (n) => `Skipped the lines and points of ${n} mesh(es), only triangles can be imported`,
   );

@@ -98,6 +98,8 @@ interface Joined {
   /** Four per vertex, for a skinned mesh. */
   joints: number[];
   weights: number[];
+  /** Shape keys: the offsets of all vertices per key. */
+  shapes: { name: string; value: number; offsets: number[] }[];
 }
 
 /** The normals of every corner of a mesh. */
@@ -114,7 +116,7 @@ function cornerNormalsOf(item: ExportItem, mesh: PolyMesh): number[][] {
  * weights become one, so a mesh that was cut apart by its materials is whole again; within an item nothing is merged.
  */
 function joinParts(parts: readonly ExportItem[], slots: readonly number[], bake: Matrix4 | null, linearColors: boolean): Joined {
-  const out: Joined = { positions: [], faces: [], normals: [], uvs: parts.some((part) => part.mesh.uvs) ? [] : null, uvIndex: [], colors: parts.some((part) => part.mesh.colors) ? [] : null, slots: [], joints: [], weights: [] };
+  const out: Joined = { positions: [], faces: [], normals: [], uvs: parts.some((part) => part.mesh.uvs) ? [] : null, uvIndex: [], colors: parts.some((part) => part.mesh.colors) ? [] : null, slots: [], joints: [], weights: [], shapes: (parts[0].mesh.shapes ?? []).map(({ name, value }) => ({ name, value, offsets: [] })) };
   const byPlace = new Map<string, number[]>();
   const uvOf = new Map<string, number>();
   parts.forEach((part, p) => {
@@ -122,7 +124,7 @@ function joinParts(parts: readonly ExportItem[], slots: readonly number[], bake:
     if (bake) {
       mesh = bakeMesh(mesh, bake);
       // The winding of a skinned mesh is already that of the world (gltfSkin.ts), and a mirrored armature must not turn it.
-      if (bake.determinant() < 0) mesh = { ...bakeMesh(mesh, new Matrix4().makeScale(-1, 1, 1)), positions: mesh.positions, normals: undefined };
+      if (bake.determinant() < 0) mesh = { ...bakeMesh(mesh, new Matrix4().makeScale(-1, 1, 1)), positions: mesh.positions, shapes: mesh.shapes, normals: undefined };
     }
     const mine = new Set<number>();
     const remap: number[] = [];
@@ -130,13 +132,15 @@ function joinParts(parts: readonly ExportItem[], slots: readonly number[], bake:
       const at = mesh.positions.slice(v * 3, v * 3 + 3);
       const joints = part.skin ? [...part.skin.joints.subarray(v * 4, v * 4 + 4)] : [];
       const weights = part.skin ? [...part.skin.weights.subarray(v * 4, v * 4 + 4)] : [];
-      const key = parts.length > 1 ? [...at, ...joints, ...weights].join() : '';
+      const moves = out.shapes.map((_, s) => mesh.shapes![s].offsets.slice(v * 3, v * 3 + 3));
+      const key = parts.length > 1 ? [...at, ...joints, ...weights, ...moves.flat()].join() : '';
       let index = parts.length > 1 ? byPlace.get(key)?.find((i) => !mine.has(i)) : undefined;
       if (index === undefined) {
         index = out.positions.length / 3;
         out.positions.push(...at);
         out.joints.push(...joints);
         out.weights.push(...weights);
+        moves.forEach((move, s) => out.shapes[s].offsets.push(...move));
         if (parts.length > 1) byPlace.set(key, [...(byPlace.get(key) ?? []), index]);
       }
       mine.add(index);
@@ -183,6 +187,43 @@ function geometryRecord(id: number, name: string, mesh: Joined): FbxRecord {
     element('LayerElementMaterial', '', several ? 'ByPolygon' : 'AllSame', 'IndexToDirect', fbx.node('Materials', [fbx.ints(several ? mesh.slots : [mesh.slots[0]])])),
     fbx.node('Layer', [fbx.int(0)], [fbx.node('Version', [fbx.int(100)]), layer('LayerElementNormal'), ...(mesh.uvs ? [layer('LayerElementUV')] : []), ...(mesh.colors ? [layer('LayerElementColor')] : []), layer('LayerElementMaterial')]),
   ]);
+}
+
+/** The shape keys of a mesh as blend shapes (weights in percent). Returns the ids of their channels. */
+function writeShapes(scene: Scene, geometry: number, name: string, shapes: Joined['shapes']): number[] {
+  if (shapes.length === 0) return [];
+  const deformer = scene.id();
+  scene.add(fbx.node('Deformer', [fbx.long(deformer), fbx.className(name, 'Deformer'), 'BlendShape'], [fbx.node('Version', [fbx.int(100)])]));
+  scene.connect(deformer, geometry);
+  return shapes.map((shape) => {
+    const moved = Array.from({ length: shape.offsets.length / 3 }, (_, v) => v).filter((v) => [0, 1, 2].some((k) => shape.offsets[v * 3 + k] !== 0));
+    // An empty shape is no shape to some readers.
+    const indexes = moved.length > 0 ? moved : [0];
+    const offsets = indexes.flatMap((v) => shape.offsets.slice(v * 3, v * 3 + 3));
+    const target = scene.id();
+    scene.add(
+      fbx.node('Geometry', [fbx.long(target), fbx.className(shape.name, 'Geometry'), 'Shape'], [
+        fbx.node('Version', [fbx.int(100)]),
+        fbx.node('Indexes', [fbx.ints(indexes)]),
+        fbx.node('Vertices', [fbx.doubles(offsets)]),
+        // No change of the normals: they are not part of a shape key.
+        fbx.node('Normals', [fbx.doubles(offsets.map(() => 0))]),
+      ]),
+    );
+    const channel = scene.id();
+    const percent = tidy(shape.value * 100);
+    scene.add(
+      fbx.node('Deformer', [fbx.long(channel), fbx.className(shape.name, 'SubDeformer'), 'BlendShapeChannel'], [
+        fbx.node('Version', [fbx.int(100)]),
+        fbx.node('DeformPercent', [fbx.double(percent)]),
+        fbx.node('FullWeights', [fbx.doubles([100])]),
+        properties(property('DeformPercent', 'Number', '', 'A', fbx.double(percent))),
+      ]),
+    );
+    scene.connect(channel, deformer);
+    scene.connect(target, channel);
+    return channel;
+  });
 }
 
 // --- Animation -----------------------------------------------------------------------------------
@@ -447,7 +488,10 @@ export function writeFbx(state: DocState, items: readonly ExportItem[], options:
     return world;
   };
   const poses = new Map<number, Matrix4>();
-  // Objects that share a mesh, shading and the way their materials are spread share one geometry.
+  /** The blend shape channels by the index of the node. */
+  const channelsOf = new Map<number, number[]>();
+  // Objects that share a mesh, shading and the way their materials are spread share one geometry, unless a skin or
+  // blend shapes, which every object moves for itself, hang on it.
   const geometries = new Map<string, number>();
   const meshNumbers = new Map<object, number>();
   const numberOf = (key: object) => meshNumbers.get(key) ?? (meshNumbers.set(key, meshNumbers.size), meshNumbers.size - 1);
@@ -462,14 +506,16 @@ export function writeFbx(state: DocState, items: readonly ExportItem[], options:
     const rig = skin === undefined ? null : plan.skins[skin];
     const armature = rig ? source.objects[rig.armatureId] : null;
     const key = parts.map((part, i) => `${numberOf(part.mesh)}:${shadingKey(part.shading)}:${slots[i]}`).join();
-    let geometry = rig ? undefined : geometries.get(key);
+    const alone = rig !== null || parts[0].mesh.shapes !== undefined;
+    let geometry = alone ? undefined : geometries.get(key);
     if (geometry === undefined) {
       geometry = scene.id();
-      if (!rig) geometries.set(key, geometry);
+      if (!alone) geometries.set(key, geometry);
       // A skinned mesh is written where it is in the world at rest; its node has no transform.
       const frame = armature ? transformMatrix(armature.transform) : null;
       const joined = joinParts(parts, slots, frame, options.vertexColors === 'linear');
       scene.add(geometryRecord(geometry, name, joined));
+      channelsOf.set(index, writeShapes(scene, geometry, name, joined.shapes));
       if (rig && armature && frame) {
         const skinId = scene.id();
         scene.add(fbx.node('Deformer', [fbx.long(skinId), fbx.className(name, 'Deformer'), 'Skin'], [fbx.node('Version', [fbx.int(101)]), fbx.node('Link_DeformAcuracy', [fbx.double(50)])]));
@@ -526,7 +572,7 @@ export function writeFbx(state: DocState, items: readonly ExportItem[], options:
 
   // --- Clips ---------------------------------------------------------------------------------------
   const fps = animate?.animations[0]?.fps ?? 30;
-  const takes = writeAnimations(scene, plan, nodes, nodeIds, animate);
+  const takes = writeAnimations(scene, plan, nodes, nodeIds, channelsOf, animate);
 
   if (pixelArt.size > 0) warnings.push(`FBX has no nearest-pixel filtering: set the filter of the pixel art texture(s) ${[...pixelArt].slice(0, 5).map((n) => `"${n}"`).join(', ')} to Point in the other application.`);
   const webp = [...videos.keys()].filter((id) => state.textures[id].mimeType === 'image/webp').map((id) => `"${state.textures[id].name}"`);
@@ -542,7 +588,7 @@ interface Take {
 }
 
 /** One animation stack with one layer per clip. */
-function writeAnimations(scene: Scene, plan: NodePlan, nodes: readonly PlanNode[], nodeIds: readonly number[], animate: ReturnType<typeof planExport>['animate']): Take[] {
+function writeAnimations(scene: Scene, plan: NodePlan, nodes: readonly PlanNode[], nodeIds: readonly number[], channelsOf: ReadonlyMap<number, readonly number[]>, animate:ReturnType<typeof planExport>['animate']): Take[] {
   if (!animate) return [];
   const arrays: Float32Array[] = [];
   const clips = writeClips(animate, plan, (data) => arrays.push(data) - 1);
@@ -550,7 +596,7 @@ function writeAnimations(scene: Scene, plan: NodePlan, nodes: readonly PlanNode[
     const { name, samplers, channels } = clip as unknown as {
       name: string;
       samplers: { input: number; output: number; interpolation: Sampler['interpolation'] }[];
-      channels: { sampler: number; target: { node: number; path: 'translation' | 'rotation' | 'scale' } }[];
+      channels: { sampler: number; target: { node: number; path: 'translation' | 'rotation' | 'scale' | 'weights' } }[];
     };
     const { fps } = animate.animations[animate.names.indexOf(name)];
     const stack = scene.id();
@@ -558,8 +604,39 @@ function writeAnimations(scene: Scene, plan: NodePlan, nodes: readonly PlanNode[
     let last = 0;
     const curves: FbxRecord[] = [];
     const links: [number, number, string?][] = [];
+    /** A curve with linear keys on one value of a curve node. */
+    const addCurve = (curveNode: number, prop: string, still: number, times: bigint[], values: number[]) => {
+      const curve = scene.id();
+      curves.push(
+        fbx.node('AnimationCurve', [fbx.long(curve), fbx.className('', 'AnimCurve'), ''], [
+          fbx.node('Default', [fbx.double(still)]),
+          fbx.node('KeyVer', [fbx.int(4008)]),
+          fbx.node('KeyTime', [fbx.longs(times)]),
+          fbx.node('KeyValueFloat', [fbx.floats(values)]),
+          // One set of attributes for all keys: linear.
+          fbx.node('KeyAttrFlags', [fbx.ints([0x6104])]),
+          fbx.node('KeyAttrDataFloat', [fbx.floats([0, 0, 9.419963346924634e-30, 0])]),
+          fbx.node('KeyAttrRefCount', [fbx.ints([times.length])]),
+        ]),
+      );
+      links.push([curve, curveNode, prop]);
+    };
     for (const { sampler, target } of channels) {
       const { input, output, interpolation } = samplers[sampler];
+      if (target.path === 'weights') {
+        // Always linear (gltfAnimation.ts); per key one value for every shape.
+        const seconds = [...arrays[input]];
+        const shapes = channelsOf.get(target.node)!;
+        last = Math.max(last, ...seconds);
+        shapes.forEach((channel, s) => {
+          const values = seconds.map((_, i) => arrays[output][i * shapes.length + s] * 100);
+          const curveNode = scene.id();
+          curves.push(fbx.node('AnimationCurveNode', [fbx.long(curveNode), fbx.className('DeformPercent', 'AnimCurveNode'), ''], [properties(property('d|DeformPercent', 'Number', '', 'A', fbx.double(values[0])))]));
+          links.push([curveNode, layer], [curveNode, channel, 'DeformPercent']);
+          addCurve(curveNode, 'd|DeformPercent', values[0], seconds.map(ticks), values);
+        });
+        continue;
+      }
       const rotation = target.path === 'rotation';
       const keys = linearKeys({ times: arrays[input], values: arrays[output], interpolation }, rotation ? 4 : 3, fps);
       const values = rotation ? unrolled(keys.map(([, value]) => value)) : keys.map(([, value]) => value);
@@ -573,22 +650,7 @@ function writeAnimations(scene: Scene, plan: NodePlan, nodes: readonly PlanNode[
       );
       links.push([curveNode, layer], [curveNode, nodeIds[target.node], long]);
       const times = keys.map(([frame]) => ticks(frame / fps));
-      ['X', 'Y', 'Z'].forEach((axis, k) => {
-        const curve = scene.id();
-        curves.push(
-          fbx.node('AnimationCurve', [fbx.long(curve), fbx.className('', 'AnimCurve'), ''], [
-            fbx.node('Default', [fbx.double(still[k])]),
-            fbx.node('KeyVer', [fbx.int(4008)]),
-            fbx.node('KeyTime', [fbx.longs(times)]),
-            fbx.node('KeyValueFloat', [fbx.floats(values.map((v) => v[k]))]),
-            // One set of attributes for all keys: linear.
-            fbx.node('KeyAttrFlags', [fbx.ints([0x6104])]),
-            fbx.node('KeyAttrDataFloat', [fbx.floats([0, 0, 9.419963346924634e-30, 0])]),
-            fbx.node('KeyAttrRefCount', [fbx.ints([times.length])]),
-          ]),
-        );
-        links.push([curve, curveNode, `d|${axis}`]);
-      });
+      ['X', 'Y', 'Z'].forEach((axis, k) => addCurve(curveNode, `d|${axis}`, still[k], times, values.map((v) => v[k])));
     }
     const end = ticks(last);
     const time = (key: string, value: bigint) => property(key, 'KTime', 'Time', '', fbx.long(Number(value)));

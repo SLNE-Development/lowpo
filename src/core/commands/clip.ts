@@ -70,6 +70,8 @@ function cutTrack(track: ObjectTrack, from: number, to: number): ObjectTrack | n
     draft[channel] = keys;
     if (track.holdBefore?.[channel] !== undefined) hold[channel] = track.holdBefore[channel]!;
   }
+  const shapes = Object.entries(track.shapes ?? {}).map(([name, keys]) => [name, sliceKeys(keys, from, to)] as const).filter(([, keys]) => keys.length > 0);
+  if (shapes.length > 0) draft.shapes = Object.fromEntries(shapes);
   return Object.keys(draft).length > 0 ? ({ ...draft, ...(Object.keys(hold).length > 0 ? { holdBefore: hold } : {}) } as ObjectTrack) : null;
 }
 

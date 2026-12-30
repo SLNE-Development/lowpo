@@ -17,6 +17,8 @@ With the preset, what Unity gets is:
 | `House collision` (also hidden) | `House_COL`: a MeshCollider with the script below, a visible mesh without it |
 | Anchors and empties | Empty GameObjects in the same place |
 | Materials per face | Submeshes |
+| Vertex colours | Mesh colours in linear light, for shaders that read them (URP/Lit does not) |
+| Shape keys | Blend shapes, with their keys in the clips |
 | Armatures and clips | Bones, SkinnedMeshRenderer, animation clips |
 
 Roughness and metallic images do not arrive: URP wants them combined in one mask texture.

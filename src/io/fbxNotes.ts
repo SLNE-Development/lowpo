@@ -20,6 +20,8 @@ export interface FbxNotes {
   colorAlpha: boolean;
   /** The vertex colours are linear, not sRGB. */
   linearColors: boolean;
+  /** The values of the shape keys by the id of the model, in the order of the file; the loader leaves them out. */
+  shapeValues: ReadonlyMap<number, readonly number[]>;
 }
 
 const stringOf = (value: FbxValue | undefined): string => (value?.type === 'S' ? value.value : '');
@@ -54,6 +56,11 @@ export function readFbxNotes(bytes: Uint8Array): FbxNotes | null {
   const joints: number[] = [];
   let clips = 0;
   let colorAlpha = false;
+  const shapeValues = new Map<number, number[]>();
+  const parents = new Map<number, number>();
+  for (const { props } of records.find((r) => r.name === 'Connections')?.children ?? []) {
+    if (stringOf(props[0]) === 'OO' && props[1]?.type === 'L' && props[2]?.type === 'L') parents.set(props[1].value, props[2].value);
+  }
   for (const record of records.find((r) => r.name === 'Objects')?.children ?? []) {
     const id = record.props[0];
     if (id?.type !== 'L') continue;
@@ -70,10 +77,15 @@ export function readFbxNotes(bytes: Uint8Array): FbxNotes | null {
     } else if (record.name === 'Geometry') {
       const colors = childOf(childOf(record, 'LayerElementColor'), 'Colors')?.props[0]?.value;
       if (colors instanceof Float64Array) for (let i = 3; i < colors.length; i += 4) colorAlpha ||= colors[i] < 1;
+    } else if (record.name === 'Deformer' && stringOf(record.props[2]) === 'BlendShapeChannel') {
+      // Channel, deformer, geometry, model.
+      const model = parents.get(parents.get(parents.get(id.value) ?? -1) ?? -1);
+      const percent = childOf(record, 'DeformPercent')?.props[0]?.value;
+      if (model !== undefined) shapeValues.set(model, [...(shapeValues.get(model) ?? []), typeof percent === 'number' ? percent / 100 : 0]);
     } else if (record.name === 'AnimationStack') {
       clips++;
     }
   }
   const json: Json = { asset: { extras: { lowpo: { hierarchy: file?.hierarchy === true } } }, nodes, ...(joints.length > 0 ? { skins: [{ joints }] } : {}) };
-  return { json, nodeOf, materials, images, bones: joints.length, clips, colorAlpha, linearColors: file?.linearColors === true };
+  return { json, nodeOf, materials, images, bones: joints.length, clips, colorAlpha, linearColors: file?.linearColors === true, shapeValues };
 }

@@ -1,7 +1,10 @@
 // A three.js object tree (as its loaders return it) → the plain data `import.file` adds to the document.
 import { Euler, MathUtils, Matrix4, Quaternion, Vector3 } from 'three';
 import type { BufferAttribute, BufferGeometry, InterleavedBufferAttribute, Material as ThreeMaterial, Mesh, Object3D } from 'three';
+import { MAX_SHAPE_VALUE, turnedShapes } from '../core/mesh/shapeKeys';
+import { uniqueName } from '../core/state';
 import type { ImportedScene, PolyMesh, Transform } from '../core/types';
+import { tidyFloat } from './bytes';
 import { restoreEdgeMarks } from './edgeMarks';
 import { polygonLoops } from './polygons';
 import { looksSmooth, soupToPolyMesh } from './soup';
@@ -97,6 +100,28 @@ export function readShadingNote(note: unknown): ShadingNote | null {
   return out.autoSmooth !== undefined || out.weightedNormals ? out : null;
 }
 
+/** The morph targets of a mesh as shape keys, their offsets by vertex of the geometry; null without any that fit. */
+function readMorphs(node: Mesh, positions: ArrayLike<number>): { name: string; value: number; offsets: number[] }[] | null {
+  const targets = node.geometry.morphAttributes?.position;
+  if (!targets?.length) return null;
+  const names = new Map(Object.entries(node.morphTargetDictionary ?? {}).map(([name, i]) => [i, name]));
+  const used: string[] = [];
+  const out = targets.flatMap((attribute, i) => {
+    const given = names.get(i);
+    const name = uniqueName(used, given === undefined || given === '' || given === String(i) ? `Key ${i + 1}` : given);
+    const values = plain(attribute, 3)!;
+    if (values.length !== positions.length) return [];
+    used.push(name);
+    const offsets = Array.from({ length: values.length }, (_, k) => {
+      const v = node.geometry.morphTargetsRelative ? values[k] : values[k] - positions[k];
+      return Number.isFinite(v) ? tidyFloat(v) || 0 : 0;
+    });
+    const value = node.morphTargetInfluences?.[i] ?? 0;
+    return [{ name, value: Number.isFinite(value) ? tidyFloat(Math.max(-MAX_SHAPE_VALUE, Math.min(MAX_SHAPE_VALUE, value))) : 0, offsets }];
+  });
+  return out.length > 0 ? out : null;
+}
+
 /** What a walk over the tree has to work with, see `convertTree`. */
 export interface TreeWalk {
   root: Object3D;
@@ -166,18 +191,30 @@ export function convertTree(root: Object3D, options: TreeOptions, walk?: (tree: 
     const note =readShadingNote(options.shading?.(node));
     const smooth = () => looksSmooth(plain(geometry.attributes.normal, 3), indices, positions.length / 3);
     const skin = options.skin?.(node);
-    // Vertices at one place that differ in their weights (lids, lips, seams) stay apart.
-    const weldKey = skin ? (source: number) => (skin.vertices[source] ?? []).join(',') : null;
-    /** The mesh with the weights of the vertices it came from. */
-    const weighted = (result: { mesh: PolyMesh; sources: number[] }): PolyMesh =>
-      skin ? { ...result.mesh, weights: { bones: skin.bones, vertices: result.sources.map((source) => skin.vertices[source] ?? []) } } : result.mesh;
+    const morphs = readMorphs(node, positions);
+    // Vertices at one place that differ in their weights or shape keys (lids, lips, seams) stay apart.
+    const weldKey =
+      skin || morphs
+        ? (source: number) => [...(skin?.vertices[source] ?? []), ...(morphs ?? []).flatMap((m) => ['|', m.offsets[source * 3], m.offsets[source * 3 + 1], m.offsets[source * 3 + 2]])].join(',')
+        : null;
+    /** The mesh with the weights and shape keys of the vertices it came from. */
+    const weighted = (result: { mesh: PolyMesh; sources: number[] }): PolyMesh => {
+      let mesh = result.mesh;
+      if (skin) mesh = { ...mesh, weights: { bones: skin.bones, vertices: result.sources.map((source) => skin.vertices[source] ?? []) } };
+      if (morphs) {
+        mesh = { ...mesh, shapes: morphs.map(({ name, value, offsets }) => ({ name, value, offsets: result.sources.flatMap((s) => [offsets[s * 3], offsets[s * 3 + 1], offsets[s * 3 + 2]]) })) };
+        const e = bake?.elements;
+        if (e) mesh = { ...mesh, ...turnedShapes(mesh, [e[0], e[4], e[8], e[1], e[5], e[9], e[2], e[6], e[10]]) };
+      }
+      return mesh;
+    };
     const push = (mesh: PolyMesh, isSmooth: boolean, material: ThreeMaterial | undefined) => {
       if (mesh.faces.length === 0) return;
       objects.push({ name, mesh, transform, smooth: isSmooth || note !== null, ...(note ?? {}), material: material ? options.material(material) : null, group, ...part, ...(skin ? { skinKey: skin.armatureKey } : {}) });
     };
 
     if (byMaterial.size <= 1) {
-      let converted = bake || skin ? undefined : shared.get(geometry);
+      let converted = bake || skin || morphs ? undefined : shared.get(geometry);
       if (!converted) {
         const input = { positions, indices, uvs, colors, flipV: options.flipV, matrix: bake?.elements ?? null, weldKey };
         let result: ReturnType<typeof soupToPolyMesh> | null = null;
@@ -202,7 +239,7 @@ export function convertTree(root: Object3D, options: TreeOptions, walk?: (tree: 
           if (restored.dropped > 0) warnings.push(`"${name}": ${restored.dropped} marked edge(s) stored in the file do not fit its mesh and were left out`);
         }
         converted = { mesh: weighted({ mesh, sources: result.sources }), smooth: smooth() };
-        if (!bake && !skin) shared.set(geometry, converted);
+        if (!bake && !skin && !morphs) shared.set(geometry, converted);
       }
       push(converted.mesh, converted.smooth, materials[byMaterial.size === 1 ? [...byMaterial.keys()][0] : 0]);
       return objects.slice(first);

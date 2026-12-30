@@ -256,6 +256,25 @@ export interface Armature {
   readonly pose?: Readonly<Record<string, BonePose>>;
   /** The bone (id) whose horizontal movement is the root motion of a clip with `rootMotion: 'remove'` (a bone without a parent bone). */
   readonly rootBone?: string;
+  /** Saved poses (core/rig/poseLibrary.ts), names unique; absent = none. */
+  readonly poses?: readonly SavedPose[];
+}
+
+/** A pose kept in the document: offsets from rest by bone id, only of the bones it is about (an empty offset = that bone at rest). */
+export interface SavedPose {
+  readonly name: string;
+  readonly tags?: readonly string[];
+  readonly bones: Readonly<Record<string, BonePose>>;
+}
+
+/**
+ * How far a bone may turn away from its rest pose, [lowest, highest] degrees per axis of its own frame: `x` and `z` are the
+ * swing of the bone, `y` the twist about its length (core/rig/limits.ts). An axis that is not named is free.
+ */
+export interface BoneLimits {
+  readonly x?: readonly [number, number];
+  readonly y?: readonly [number, number];
+  readonly z?: readonly [number, number];
 }
 
 /** One bone: its rest pose is a place and a turn in ARMATURE space, the bone points along its local +Y. */
@@ -275,6 +294,8 @@ export interface Bone {
   readonly connected?: boolean;
   /** false = the bone moves nothing (a control or helper bone). Absent = true. */
   readonly deform?: boolean;
+  /** Joint limits; absent = the bone turns freely. Kept by inverse kinematics and checked by pose.check_limits; other commands may go beyond. */
+  readonly limits?: BoneLimits;
 }
 
 /** A pose as offsets from the rest pose, in the bone's own frame: position (m), rotation (Euler XYZ degrees) and scale. */

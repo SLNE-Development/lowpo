@@ -1,9 +1,12 @@
 // Reading the rig fields of untrusted project files (`armature`, `skin`), leniently: what makes no sense is repaired or
 // left out, nothing here rejects a file. Weights have their own reader (core/fileFormat.ts `readWeights`). DOM-free.
-import type { Armature, Bone, BonePose, SceneObject, Vec3 } from '../types';
+import type { Armature, Bone, BonePose, SavedPose, SceneObject, Vec3 } from '../types';
+import { readLimits } from './limits';
 import { parentsFirst } from './model';
 
 const MAX_BONES = 10_000;
+/** Saved poses one armature holds at most. */
+export const MAX_SAVED_POSES = 1000;
 
 const isVec3 = (v: unknown): v is Vec3 => Array.isArray(v) && v.length === 3 && v.every((n) => typeof n === 'number' && Number.isFinite(n));
 const record = (v: unknown): Record<string, unknown> | undefined => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined);
@@ -16,6 +19,7 @@ function readBone(raw: unknown): Bone | undefined {
   const r = record(raw);
   if (!r || typeof r.id !== 'string' || r.id === '' || CONTROL_CHARS.test(r.id)) return undefined;
   const length = typeof r.length === 'number' && Number.isFinite(r.length) && r.length > 0 ? r.length : 0.1;
+  const limits = readLimits(r.limits);
   return {
     id: r.id,
     name: typeof r.name === 'string' && r.name !== '' ? r.name : r.id,
@@ -25,16 +29,32 @@ function readBone(raw: unknown): Bone | undefined {
     length,
     ...(r.connected === true ? { connected: true as const } : {}),
     ...(r.deform === false ? { deform: false as const } : {}),
+    ...(limits ? { limits } : {}),
   };
 }
 
-function readPose(raw: unknown, ids: ReadonlySet<string>): Record<string, BonePose> {
+/** The saved poses of a file: names unique (the first one stays), offsets of unknown bones dropped. */
+function readSavedPoses(raw: unknown, ids: ReadonlySet<string>): SavedPose[] {
+  const names = new Set<string>();
+  const out: SavedPose[] = [];
+  for (const item of Array.isArray(raw) ? raw.slice(0, MAX_SAVED_POSES) : []) {
+    const r = record(item);
+    if (!r || typeof r.name !== 'string' || r.name.trim() === '' || names.has(r.name)) continue;
+    names.add(r.name);
+    const tags = Array.isArray(r.tags) ? r.tags.filter((t): t is string => typeof t === 'string') : [];
+    out.push({ name: r.name, ...(tags.length > 0 ? { tags } : {}), bones: readPose(r.bones, ids, true) });
+  }
+  return out;
+}
+
+/** Offsets by bone id; `keepEmpty` keeps bones that are named without an offset (in a saved pose: the bone at rest). */
+function readPose(raw: unknown, ids: ReadonlySet<string>, keepEmpty = false): Record<string, BonePose> {
   const out: Record<string, BonePose> = {};
   for (const [id, value] of Object.entries(record(raw) ?? {})) {
     const r = record(value);
     if (!r || !ids.has(id)) continue;
     const pose: BonePose = { ...(isVec3(r.position) ? { position: r.position } : {}), ...(isVec3(r.rotation) ? { rotation: r.rotation } : {}), ...(isVec3(r.scale) ? { scale: r.scale } : {}) };
-    if (Object.keys(pose).length > 0) out[id] = pose;
+    if (keepEmpty || Object.keys(pose).length > 0) out[id] = pose;
   }
   return out;
 }
@@ -69,7 +89,8 @@ export function readArmature(raw: unknown): Armature | undefined {
   const pose = readPose(r.pose, ids);
   // The root bone must be a bone without a parent bone.
   const root = typeof r.rootBone === 'string' ? ordered.find((b) => b.id === r.rootBone && b.parentId === null) : undefined;
-  return { bones: ordered, ...(Object.keys(pose).length > 0 ? { pose } : {}), ...(root ? { rootBone: root.id } : {}) };
+  const poses = readSavedPoses(r.poses, ids);
+  return { bones: ordered, ...(Object.keys(pose).length > 0 ? { pose } : {}), ...(root ? { rootBone: root.id } : {}), ...(poses.length > 0 ? { poses } : {}) };
 }
 
 /** The `skin` of an object in a file. Whether the armature exists is checked afterwards (`repairRig`). */

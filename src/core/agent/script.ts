@@ -226,6 +226,7 @@ export function createScriptSession(base: CommandContext, docId: string, lookup:
   const synchronous = <T extends CommandContext['services']>(services: T): T => ({ ...services, uvUnwrap: null, synchronousJobs: true });
   const ctx: CommandContext = {
     services: synchronous(bound.services),
+    ...(bound.agent === undefined ? {} : { agent: bound.agent }),
     root: {
       services: synchronous(real.services),
       get: () => real.get(),

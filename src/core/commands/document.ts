@@ -329,7 +329,7 @@ export const documentCommands = [
     title: 'Verlauf auflisten',
     description:
       'List the undo history of the active document, oldest first: index 0 is the document as it was created or opened (or the oldest step still kept), then one entry per change. ' +
-      'Each entry has its index, a label (the command and, where there is one, the object it changed), the command id, the time and whether it is the current state; entries after the current one are undone and are dropped by the next change. Use history_goto to jump to an entry.',
+      'Each entry has its index, a label (the command and, where there is one, the object it changed), the command id, the time, the agent that made it (if it gave its name) and whether it is the current state; entries after the current one are undone and are dropped by the next change. Use history_goto to jump to an entry.',
     params: z.object({}),
     history: false,
     run(ctx) {
@@ -343,6 +343,7 @@ export const documentCommands = [
           command: entry.step.command,
           ...(entry.step.detail === undefined ? {} : { detail: entry.step.detail }),
           time: new Date(entry.step.time).toISOString(),
+          ...(entry.step.agent === undefined ? {} : { agent: entry.step.agent }),
           current: entry.current,
           undone: entry.undone,
         })),

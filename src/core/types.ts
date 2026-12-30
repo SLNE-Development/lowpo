@@ -682,6 +682,11 @@ export interface HistoryStep {
   readonly time: number;
   /** The document as it was created or opened, by `command`. */
   readonly origin?: true;
+  /** The AI client that made the change, if it gave its name; `key` tells its steps apart. */
+  readonly agent?: string;
+  readonly key?: string;
+  /** The steps a history.undo_agent took back, by key. */
+  readonly undid?: readonly string[];
 }
 
 export interface Doc {

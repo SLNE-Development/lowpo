@@ -93,6 +93,7 @@ export function withRollback(def: AnyCommand, ctx: CommandContext): { ctx: Comma
   return {
     ctx: {
       services: ctx.services,
+      ...(ctx.agent === undefined ? {} : { agent: ctx.agent }),
       // Recorded too: a command a script runs puts its documents back through this, and the script's own
       // rollback must not take that for someone else's write.
       root: { services: root.services, get: () => root.get(), set: (update) => record(root, update) },

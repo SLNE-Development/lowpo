@@ -28,7 +28,7 @@ export function memoryFileJobs(batch: MemoryDisk, services: () => Services): Fil
     /** A worker that is given this file dies without an answer. */
     crashOn: null as string | null,
     async append(path: string, more: string) {
-      await batch.files.writeText(path, (text(path) ?? '') + more);
+      disk.set(path, { data: (text(path) ?? '') + more, modified: (disk.get(path)?.modified ?? 0) + 1 });
     },
     readLog: async (path: string) => text(path),
     async copy(from: string, to: string, agent?: string) {

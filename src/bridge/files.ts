@@ -123,7 +123,8 @@ export async function saveProject(opts?: {
  */
 export async function exportFile(format: ExportFormat, opts?: { selectionOnly?: boolean }): Promise<boolean> {
   requireDesktop();
-  const params = { format, selectionOnly: opts?.selectionOnly ?? false };
+  // The dialog has no place for what a check finds.
+  const params = { format, selectionOnly: opts?.selectionOnly ?? false, check: 'off' };
   // Export first, so problems (e.g. nothing selected) show up before the user picks a file.
   let exported = (await execute('export.file', params)) as ExportResult;
 

@@ -163,7 +163,8 @@ pub fn native_tools() -> Vec<NativeTool> {
         visibility keys of empties, an animation in which nothing visible moves, any animation in .obj, .stl, \
         .ply or .usdz; for skins a non-uniform armature scale, a posed bone with a non-uniform scale above other \
         bones, objects attached to a bone, keys on a bound mesh itself, an armature with scale 0, root motion that \
-        cannot be removed), warnings (a list of sentences); files lists the absolute path of \
+        cannot be removed), warnings (a list of sentences), and check with what a quick check of the model found \
+        (flickering coplanar faces, faces that look inwards, ...; see the check parameter); files lists the absolute path of \
         every file written (the main file first). This does not save the project - use file_save for that. \
         Writing a .json over a file another open document belongs to detaches that document from it (listed in \
         detached), and the user is told. Writing a .json is refused while git_pull or git_switch_branch is \
@@ -179,6 +180,12 @@ pub fn native_tools() -> Vec<NativeTool> {
             "type": "boolean",
             "default": false,
             "description": "Export only the selected objects instead of the whole document."
+          },
+          "check": {
+            "type": "string",
+            "enum": EXPORT_CHECKS,
+            "default": "warn",
+            "description": "Quick check for flickering coplanar faces, faces that look inwards, duplicate and degenerate faces (well under a second; models above 60 000 triangles are not checked). warn: the file is written and the result has check { high, medium, low, findings (the worst 5), note } when something was found. fail: nothing is written and an error is returned when there are findings of severity high. off: no check. model_check looks closer, model_fix repairs. Not for .json."
           },
           "animations": {
             "type": "boolean",
@@ -742,12 +749,24 @@ struct ExportArgs<'a> {
   selection_only: bool,
   animations: Option<bool>,
   clips: Option<Vec<String>>,
+  check: Option<&'a str>,
   document_id: Option<&'a str>,
+}
+
+/// What a check before the export does (`exportChecks` in src/core/check/exportCheck.ts).
+const EXPORT_CHECKS: [&str; 3] = ["warn", "fail", "off"];
+
+fn opt_check(map: &Map<String, Value>) -> Result<Option<&str>, String> {
+  match map.get("check") {
+    None | Some(Value::Null) => Ok(None),
+    Some(Value::String(value)) if EXPORT_CHECKS.contains(&value.as_str()) => Ok(Some(value)),
+    Some(_) => Err("\"check\" must be \"warn\", \"fail\" or \"off\"".into()),
+  }
 }
 
 impl<'a> ExportArgs<'a> {
   fn parse(args: &'a Value) -> Result<Self, String> {
-    let map = object(args, "file_export", &["path", "selectionOnly", "animations", "clips", "documentId"])?;
+    let map = object(args, "file_export", &["path", "selectionOnly", "animations", "clips", "check", "documentId"])?;
     let path = req_str(map, "path")?;
     require_absolute(path)?;
     let format = files::extension(path);
@@ -763,6 +782,7 @@ impl<'a> ExportArgs<'a> {
       selection_only: opt_bool(map, "selectionOnly")?.unwrap_or(false),
       animations: opt_bool(map, "animations")?,
       clips: opt_str_list(map, "clips")?,
+      check: opt_check(map)?,
       document_id: opt_str(map, "documentId")?,
     })
   }
@@ -1097,7 +1117,7 @@ async fn finish_open<F: Frontend>(frontend: &F, path: &str, locked: Option<bool>
 }
 
 async fn file_export<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, String> {
-  let ExportArgs { path, format, selection_only, animations, clips, document_id } = ExportArgs::parse(args)?;
+  let ExportArgs { path, format, selection_only, animations, clips, check, document_id } = ExportArgs::parse(args)?;
 
   // A Minecraft model may be open as a document. Which one is exported is fixed now: the visible tab may change.
   let active = match document_id {
@@ -1111,6 +1131,9 @@ async fn file_export<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, S
   }
   if let Some(clips) = clips {
     params["clips"] = json!(clips);
+  }
+  if let Some(check) = check {
+    params["check"] = json!(check);
   }
   let exported = frontend.call("export.file", with_document(params, document_id), FILE_TIMEOUT).await?;
   if format == "json" {
@@ -1157,6 +1180,10 @@ async fn file_export<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, S
   // What the file could not hold (e.g. an animation in a format that has none).
   if let Some(warnings) = exported.get("warnings").filter(|list| list.as_array().is_some_and(|items| !items.is_empty())) {
     result["warnings"] = warnings.clone();
+  }
+  // What the check of the model found.
+  if let Some(check) = exported.get("check").filter(|found| found.is_object()) {
+    result["check"] = check.clone();
   }
   if format == "json" {
     add_replaced(&mut result, files_replaced(frontend, path, document_id).await);

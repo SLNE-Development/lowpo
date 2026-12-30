@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { shownLaterInClips } from '../animationShown';
 import { flattenAssets } from '../assets/model';
+import { checkForExport, exportChecks, type ExportCheck } from '../check/exportCheck';
 import { pickClips } from '../clips';
 import { isMinecraft } from '../formats';
 import { exportJavaModel } from '../minecraft/javaExport';
@@ -17,7 +18,7 @@ export { addImported } from './importScene';
 /** Upper limit for an imported file: 256 MB of base64 (192 MB on disk). */
 export const MAX_IMPORT_BASE64 = 256 * 1024 * 1024;
 
-async function exportFile(ctx: CommandContext, format: ExportFormat, selectionOnly: boolean, name?: string, animations = true, clips?: readonly string[]) {
+async function exportFile(ctx: CommandContext, format: ExportFormat, selectionOnly: boolean, name?: string, animations = true, clips?: readonly string[], check: ExportCheck = 'warn') {
   const state = docState(ctx);
   if (format === 'json') {
     // Minecraft Java model: written by core itself; the export flag of elements decides, not visibility.
@@ -35,6 +36,10 @@ async function exportFile(ctx: CommandContext, format: ExportFormat, selectionOn
   if (!ids.some((id) => state.objects[id]?.visible) && !(gltf && animations && shownLaterInClips(state, ids, picked).length > 0)) {
     throw new Error(selectionOnly ? 'Nothing to export: all selected objects are hidden' : 'Nothing to export: the document has no visible objects');
   }
+  const found = check === 'off' ? undefined : checkForExport(state, name ?? activeDoc(ctx.get()).name, selectionOnly ? ids.filter((id) => state.objects[id]?.visible) : undefined);
+  if (check === 'fail' && found && found.high > 0) {
+    throw new Error(`Not exported, the check found ${found.high} serious ${found.high === 1 ? 'error' : 'errors'}: ${found.findings.map((f) => f.message).join('; ')}. Repair with model.fix, or export with check "warn".`);
+  }
   // Placed assets and instance sets are written as plain objects (one per part and instance; core/assets).
   const flat = flattenAssets(state);
   const result = await ctx.services.exporter.export(flat, {
@@ -46,8 +51,13 @@ async function exportFile(ctx: CommandContext, format: ExportFormat, selectionOn
     animations,
     ...(clips ? { clips } : {}),
   });
-  return { format, ...result };
+  return { format, ...result, ...(found ? { check: found } : {}) };
 }
+
+const checkParam = z
+  .enum(exportChecks)
+  .default('warn')
+  .describe('A quick check of what is exported for flickering coplanar faces, faces that look inwards, duplicate and degenerate faces (well under a second; models above 60 000 triangles are not checked): warn = the result gets check: { high, medium, low, findings (the worst 5), note } when there is something; fail = an error instead of an export when there are findings of severity high; off. model.check looks closer, model.fix repairs. Not for json.');
 
 const clipsParam = z
   .array(z.string().min(1))
@@ -91,9 +101,10 @@ export const fileCommands = [
       name: z.string().min(1).optional().describe('File name without extension, used by obj to name its .mtl and image files.'),
       animations: z.boolean().default(true).describe('glb and gltf: write the keyframe animation (anim.*) as glTF animations, one per clip. false = the static pose only. Other formats never contain it.'),
       clips: clipsParam,
+      check: checkParam,
     }),
     run(ctx, p) {
-      return exportFile(ctx, p.format, p.selectionOnly, p.name, p.animations, p.clips);
+      return exportFile(ctx, p.format, p.selectionOnly, p.name, p.animations, p.clips, p.check);
     },
   }),
 
@@ -107,9 +118,10 @@ export const fileCommands = [
       selectionOnly: z.boolean().default(false),
       animations: z.boolean().default(true).describe('Write the keyframe animation as glTF animations, one per clip (default). false = the static pose only.'),
       clips: clipsParam,
+      check: checkParam,
     }),
     run(ctx, p) {
-      return exportFile(ctx, p.binary ? 'glb' : 'gltf', p.selectionOnly, undefined, p.animations, p.clips);
+      return exportFile(ctx, p.binary ? 'glb' : 'gltf', p.selectionOnly, undefined, p.animations, p.clips, p.check);
     },
   }),
 

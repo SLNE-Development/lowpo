@@ -84,13 +84,20 @@ export function extent(mesh: PolyMesh): number {
   return p.length === 0 ? 0 : Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
 }
 
-/** The faces of every connected part (joined by a shared vertex), in the order of their first face. */
+/** The faces of every connected part (joined by a vertex or by vertices in the same place), in the order of their first face. */
 export function looseParts(mesh: PolyMesh): number[][] {
   const parent = Int32Array.from({ length: mesh.positions.length / 3 }, (_, i) => i);
   const root = (v: number) => {
     while (parent[v] !== v) v = parent[v] = parent[parent[v]];
     return v;
   };
+  const places = new Map<string, number>();
+  for (let v = 0; v < parent.length; v++) {
+    const place = `${mesh.positions[v * 3]},${mesh.positions[v * 3 + 1]},${mesh.positions[v * 3 + 2]}`;
+    const first = places.get(place);
+    if (first === undefined) places.set(place, v);
+    else parent[v] = first;
+  }
   for (const face of mesh.faces) {
     const a = root(face[0]);
     for (const v of face) parent[root(v)] = a;

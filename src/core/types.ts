@@ -13,6 +13,7 @@ import type { Preferences } from './preferences';
 import type { RenderService, RenderSettings } from './render';
 import type { StudioShot, ViewportRenderer } from './studio';
 import type { TextureLibraryService, TextureLink } from './textureLibrary';
+import type { MeshWorkerService } from './mesh/heavy';
 import type { UnwrapRequest } from './mesh/lscmJob';
 import type { AutoWeightsRequest } from './rig/autoWeightsJob';
 
@@ -1131,6 +1132,8 @@ export interface Services {
   autoWeights?: AutoWeightsService | null;
   /** Big conformal unwraps as a background job (src/app/uvUnwrap.ts; a stand-in in tests). */
   uvUnwrap?: UvUnwrapService | null;
+  /** Long mesh work outside the main thread (src/app/meshWorker.ts); absent: it is done in the call. */
+  meshWorker?: MeshWorkerService | null;
   /** Model files on disk for commands that work on many of them without opening tabs (src/batch; core/batch/testing.ts in tests). */
   batch?: BatchService | null;
   /** Set where a command's later steps need its result and a rollback must take it back (scripts, transactions): automatic weights are computed in the call, whatever `autoWeights` is. */

@@ -29,9 +29,10 @@ export class NearestSurface {
   readonly factors: [number, number, number] = [1, 0, 0];
 
   constructor(
-    private readonly p: ArrayLike<number>,
+    readonly positions: ArrayLike<number>,
     readonly triangles: ArrayLike<number>,
   ) {
+    const p = positions;
     const n = triangles.length / 3;
     this.order = Int32Array.from({ length: n }, (_, i) => i);
     const centers = new Float64Array(n * 3);
@@ -43,7 +44,7 @@ export class NearestSurface {
   }
 
   private build(node: number, start: number, end: number, centers: Float64Array): void {
-    const { p, triangles, order, nodes } = this;
+    const { positions: p, triangles, order, nodes } = this;
     const lo = [Infinity, Infinity, Infinity];
     const hi = [-Infinity, -Infinity, -Infinity];
     const clo = [Infinity, Infinity, Infinity];
@@ -143,7 +144,7 @@ export class NearestSurface {
 
   /** Squared distance to triangle t (Ericson, Real-Time Collision Detection 5.1.5); the point goes to the module variables. */
   private closest(t: number, x: number, y: number, z: number): number {
-    const { p, triangles } = this;
+    const { positions: p, triangles } = this;
     const a = triangles[t * 3] * 3;
     const b = triangles[t * 3 + 1] * 3;
     const c = triangles[t * 3 + 2] * 3;

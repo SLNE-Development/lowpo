@@ -59,7 +59,8 @@ async function refresh(ctx: CommandContext, index: ModelIndex, options: RefreshO
   const failed: Refreshed['failed'] = [];
   let done = planned.length - todo.length;
   step(done);
-  const thumbnails = options.thumbnails ? await requireFileJobs(services).dataPath('model-pictures') : null;
+  // The pictures lie next to the index: "model-index.json" has "model-index-pictures".
+  const thumbnails = options.thumbnails ? `${index.path.slice(0, -'.json'.length)}-pictures` : null;
   try {
     await runPool(
       services,
@@ -134,7 +135,7 @@ export const filesIndexCommands = [
     params: z.object({
       files: filesParam,
       tags: z.array(z.string().min(1).max(60)).max(50).optional(),
-      thumbnails: z.boolean().default(true).describe('Pictures (160 x 160 PNG) in the data folder of the app; files_search returns their paths.'),
+      thumbnails: z.boolean().default(true).describe('Pictures (160 x 160 PNG) in a folder next to the index; files_search returns their paths.'),
       index: indexParam,
       concurrency: concurrencyParam,
       memoryLimit: memoryLimitParam,

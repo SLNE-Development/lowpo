@@ -17,6 +17,8 @@ import { isFinished } from '../core/jobs';
 import { initModifiers } from '../core/modifiers/evaluate';
 import { serializeProject } from '../core/project';
 import { activeDoc, createDoc } from '../core/state';
+import { initMinecraftAssets } from '../mcassets';
+import { installTextureLibrary } from '../texlib';
 import { absolutePaths, describeOptions, exitCode, parseCommandLine, UsageError, VERBS, type Options, type Schema } from './args';
 
 interface Invocation {
@@ -170,6 +172,8 @@ async function runCommandLine(def: AnyCommand, args: readonly string[], call: In
 async function main(): Promise<number> {
   const call = await invoke<Invocation>('cli_request');
   installServices();
+  initMinecraftAssets();
+  installTextureLibrary(services);
   await initModifiers();
   if (!isAbsolutePath(call.cwd)) throw new Error('The current folder is unknown');
 
@@ -181,7 +185,7 @@ async function main(): Promise<number> {
   if (call.verb === 'commands') {
     const text = call.args.join(' ').toLowerCase();
     const list = commands.filter((def) => !def.internal && `${def.id} ${def.description}`.toLowerCase().includes(text));
-    await print(JSON.stringify(list.map((def) => ({ command: def.id, description: `${def.description.split(/(?<=\.)\s/)[0].slice(0, 200)}` })), null, 1));
+    await print(JSON.stringify(list.map((def) => ({ command: def.id, description: def.description.split(/(?<=\.)\s(?=[A-Z])/)[0].slice(0, 200) })), null, 1));
     return 0;
   }
   if (call.verb === 'describe') {

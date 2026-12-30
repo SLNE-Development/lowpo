@@ -26,7 +26,7 @@ const PYTHON_CANDIDATES: [&str; 3] = ["python", "python3", "py"];
 
 /// Time limits of the frontend tools that can take longer than the usual 30 s: (tool names, limit).
 /// Add a tool here when it works on whole scenes, many pictures or many files. Anything not listed gets `CALL_TIMEOUT`.
-const TOOL_LIMITS: [(&[&str], Duration); 4] = [
+const TOOL_LIMITS: &[(&[&str], Duration)] = &[
   // The calls of a transaction are never withdrawn (a batch sends them the same way): see `bridge::UNLIMITED`.
   (&["history_begin_transaction", "history_commit_transaction", "history_rollback_transaction"], crate::bridge::UNLIMITED),
   (

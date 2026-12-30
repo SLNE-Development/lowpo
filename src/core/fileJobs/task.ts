@@ -194,11 +194,13 @@ async function writeExport(services: Services, path: string, result: ExportedFil
 
 /** What a result of model.check says, however much of it there is. */
 export function readFindings(result: unknown): { counts: FindingCounts; worst: NonNullable<ModelResult['worst']> } {
-  const list = (result as { findings?: unknown } | null)?.findings;
-  const findings = Array.isArray(list) ? (list as { rule?: string; severity?: string; message?: string; a?: { object?: string } }[]) : [];
-  const count = (severity: string) => findings.filter((f) => f.severity === severity).length;
+  // { findings: 12, high: 1, medium: 4, low: 7, worst: [...] }
+  const { findings: total, high = 0, medium = 0, low = 0, worst } = (result ?? {}) as { findings?: unknown; high?: number; medium?: number; low?: number; worst?: unknown };
+  // Not understood must never look like nothing found.
+  if (typeof total !== 'number') throw new Error('gave no number of findings');
+  const findings = Array.isArray(worst) ? (worst as { rule?: string; severity?: string; message?: string; a?: { object?: string } }[]) : [];
   return {
-    counts: { total: findings.length, high: count('high'), medium: count('medium'), low: count('low') },
+    counts: { total, high, medium, low },
     worst: ['high', 'medium', 'low']
       .flatMap((severity) => findings.filter((f) => f.severity === severity))
       .slice(0, 3)

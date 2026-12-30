@@ -234,17 +234,18 @@ function LockedCloseDialog() {
   );
 }
 
-/** Saving a document whose file was changed by somebody else since it was opened or last saved: overwrite, save as, or cancel. */
+/** Saving a document whose file was changed by somebody else since it was opened or last saved, or is locked by an agent: overwrite, save as, or cancel. */
 function ChangedOnDiskDialog() {
   const t = useT();
   const name = usePendingDiskChange((s) => s.name);
+  const agent = usePendingDiskChange((s) => s.agent);
   // Saving only asks while a dialog is there to ask (not in the crash screen).
   useEffect(() => registerDiskDialog(), []);
   return (
     <Confirm
       open={name !== null}
       onClose={() => answerDiskChange('cancel')}
-      title={t.dialogs.changedOnDiskTitle}
+      title={agent === null ? t.dialogs.changedOnDiskTitle : t.dialogs.fileLockedTitle}
       actions={
         <>
           <button className={outlineButton} onClick={() => answerDiskChange('saveAs')}>
@@ -256,7 +257,7 @@ function ChangedOnDiskDialog() {
         </>
       }
     >
-      {t.dialogs.changedOnDiskText(name ?? '')}
+      {agent === null ? t.dialogs.changedOnDiskText(name ?? '') : t.dialogs.fileLockedText(name ?? '', agent)}
     </Confirm>
   );
 }

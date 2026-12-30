@@ -551,6 +551,25 @@ fn file_save_warns_when_the_editor_could_not_note_the_time() {
 }
 
 #[test]
+fn every_call_carries_the_name_of_its_agent() {
+  let mock = Mock::new();
+  call(&mock, "scene_transform", json!({ "x": 1, "agent": "roofs" }));
+  // In a batch the name of the batch counts, unless a call has its own.
+  let commands = json!([{ "tool": "scene_transform" }, { "tool": "scene_transform", "params": { "agent": "walls" } }]);
+  let output = call(&mock, "batch", json!({ "agent": "roofs", "commands": commands }));
+  assert!(!output.is_error, "{}", output.value);
+  let agents: Vec<Value> = mock.calls_of("scene.transform").iter().map(|params| params["agent"].clone()).collect();
+  assert_eq!(agents, ["roofs", "roofs", "walls"]);
+  let message = error_of(&call(&mock, "scene_transform", json!({ "agent": 5 })));
+  assert!(message.contains("\"agent\" must be a name"), "{message}");
+
+  // The tools of the backend do not take it for an unknown parameter.
+  let dir = TempDir::new("save-agent");
+  let output = call(&mock, "file_save", json!({ "path": dir.path("Model.lowpo"), "agent": "roofs" }));
+  assert!(!output.is_error, "{}", output.value);
+}
+
+#[test]
 fn file_save_refuses_a_file_that_changed_on_disk_unless_told_to_overwrite() {
   let dir = TempDir::new("save-changed");
   let path = dir.path("Model.lowpo");

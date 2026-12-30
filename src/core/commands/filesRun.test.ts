@@ -112,7 +112,9 @@ describe('files.run', () => {
       history: false,
       async run(ctx, p) {
         const { state } = parseProject(await ctx.services.batch!.files.readText(p.files[0]));
-        return { findings: Object.values(state.objects).map((o) => ({ rule: 'naming', severity: o.name === 'Crate' ? 'high' : 'low', message: `name ${o.name}` })) };
+        const worst = Object.values(state.objects).map((o) => ({ rule: 'naming', severity: o.name === 'Crate' ? 'high' : 'low', message: `name ${o.name}` }));
+        const high = worst.filter((f) => f.severity === 'high').length;
+        return { models: 1, findings: worst.length, high, medium: 0, low: worst.length - high, worst };
       },
     });
     const known = commandsById as Map<string, unknown>;

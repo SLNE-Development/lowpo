@@ -36,7 +36,7 @@ const MAX_SLOTS: usize = 64;
 const HELP: &str = "Lowpo on the command line. Runs next to an open editor, without a window.
 
   lowpo-cli check  <files...>   check models (model.check)
-  lowpo-cli fix    <files...>   repair models (model.fix)
+  lowpo-cli fix    <files...>   repair models (model.fix); writes only with --no-dry-run
   lowpo-cli export <files...>   export models, only changed ones (files.export)
   lowpo-cli render <files...>   contact sheet of models (image.contact_sheet)
   lowpo-cli lod    <files...>   simplified versions (lod.generate)

@@ -185,7 +185,7 @@ function put(params: Record<string, unknown>, path: readonly string[], value: un
 }
 
 /** Parameters that name files, in every command. */
-const PATH_KEYS = new Set(['files', 'file', 'filePath', 'path', 'paths', 'output', 'outDir', 'report', 'saveTo', 'folder', 'include', 'index', 'backup', 'script']);
+const PATH_KEYS = new Set(['files', 'file', 'filePath', 'path', 'paths', 'output', 'outDir', 'report', 'saveTo', 'folder', 'include', 'index', 'backup', 'script', 'exceptions', 'models']);
 
 /** Relative paths against the folder of the shell: in parameters that name files, and wherever ./ or ../ starts a text. */
 export function absolutePaths(value: unknown, cwd: string, key = ''): unknown {

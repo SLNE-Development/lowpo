@@ -1,6 +1,6 @@
 // Content hashes of scene objects, for "replace only what changed" (scene.upsert_mesh, group.sync). DOM-free.
 import { markNames } from '../mesh/topology';
-import type { SceneObject, ShapeKey } from '../types';
+import type { Curve, SceneObject, ShapeKey } from '../types';
 
 /**
  * Numbers are compared on a grid of 1e-6 (a micrometre for coordinates), so float noise from a generator
@@ -56,6 +56,9 @@ export interface ObjectContent {
   sharp?: readonly (readonly [number, number])[];
   faceMaterials?: readonly (string | null)[];
   shapes?: readonly ShapeKey[];
+  selections?: Readonly<Record<string, readonly number[]>>;
+  /** Vertex colours; hashed only when present. */
+  colors?: readonly (readonly number[])[];
   position: readonly number[];
   rotation: readonly number[];
   scale: readonly number[];
@@ -67,6 +70,8 @@ export interface ObjectContent {
   weightedNormals?: boolean;
   visible: boolean;
   meta?: Readonly<Record<string, string | number | boolean>>;
+  /** The control points of a curve object; hashed only when there are some. */
+  curve?: Curve;
 }
 
 /**
@@ -116,8 +121,30 @@ export function contentHash(c: ObjectContent): string {
     for (const id of c.faceMaterials) h.str(id ?? '');
   }
   for (const key of c.shapes ?? []) {
-    h.sep(13).str(key.name).num(key.value);
+    h.sep(16).str(key.name).num(key.value);
     for (let i = 0; i < key.offsets.length; i++) h.num(key.offsets[i]);
+  }
+  for (const name of Object.keys(c.selections ?? {}).sort()) {
+    h.sep(13).str(name);
+    for (const f of c.selections![name]) h.int(f);
+  }
+  if (c.colors) {
+    h.sep(14).int(c.colors.length);
+    for (const face of c.colors) for (const x of face) h.num(x);
+  }
+  if (c.curve) {
+    const { kind, points, closed, resolution, surface } = c.curve;
+    h.sep(15).str(kind).int(closed ? 1 : 0).int(resolution).int(points.length);
+    for (const p of points) {
+      for (const v of p.position) h.num(v);
+      for (const handle of [p.in, p.out]) {
+        h.int(handle ? 1 : 0);
+        for (const v of handle ?? []) h.num(v);
+      }
+      h.num(p.scale ?? 1).num(p.tilt ?? 0);
+    }
+    // The outline of a surface is small and plain data.
+    h.str(surface ? JSON.stringify(surface) : '');
   }
   return h.hex();
 }
@@ -137,6 +164,8 @@ export function objectHash(obj: SceneObject): string {
       sharp: obj.mesh.sharp,
       faceMaterials: obj.mesh.faceMaterials,
       shapes: obj.mesh.shapes,
+      selections: obj.mesh.selections,
+      colors: obj.mesh.colors,
       position: obj.transform.position,
       rotation: obj.transform.rotation,
       scale: obj.transform.scale,
@@ -147,6 +176,7 @@ export function objectHash(obj: SceneObject): string {
       weightedNormals: obj.weightedNormals,
       visible: obj.visible,
       meta: obj.meta,
+      curve: obj.curve,
     });
     cache.set(obj, hash);
   }

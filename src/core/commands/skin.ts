@@ -22,7 +22,7 @@ const armatureRef = z.string().describe('The armature object: its id or exact na
 const meshRef = z.string().describe('The bound mesh: its id or exact name.');
 
 /** A mesh that bones can move: its own faces, no asset, instances or cuboid. */
-function checkBindable(state: ReturnType<typeof docState>, obj: SceneObject): void {
+export function checkBindable(state: ReturnType<typeof docState>, obj: SceneObject): void {
   if (obj.armature || obj.empty || obj.mesh.faces.length === 0) throw new Error(`"${obj.name}" has no geometry that a skeleton could move (an armature, an empty or an object without faces)`);
   if (obj.asset || obj.instances) throw new Error(`"${obj.name}" is a placed asset or an instance set; its mesh is shared, so it cannot have weights (asset.unlink it first)`);
   if (obj.cuboid) throw new Error(`"${obj.name}" is a Minecraft cuboid element`);
@@ -30,7 +30,7 @@ function checkBindable(state: ReturnType<typeof docState>, obj: SceneObject): vo
 }
 
 /** The bound mesh `ref` with its weights (an empty list when it has none yet). */
-function boundMesh(state: ReturnType<typeof docState>, ref: string) {
+export function boundMesh(state: ReturnType<typeof docState>, ref: string) {
   const obj = state.objects[resolveObjectId(state, ref)];
   if (!obj.skin) throw new Error(`"${obj.name}" is not bound to an armature (skin.bind)`);
   const armatureObject = requireArmature(state, obj.skin.armatureId);
@@ -39,7 +39,7 @@ function boundMesh(state: ReturnType<typeof docState>, ref: string) {
   return { obj, armature: armatureObject.armature, weights, count };
 }
 
-const withWeights = (obj: SceneObject, weights: MeshWeights): SceneObject => ({ ...obj, mesh: { ...obj.mesh, weights } });
+export const withWeights = (obj: SceneObject, weights: MeshWeights): SceneObject => ({ ...obj, mesh: { ...obj.mesh, weights } });
 
 /** What a background computation of automatic weights needs for `ids` (bound to `armatureId`, or to their own armature when null). Refuses what it cannot do. */
 function requestFor(ctx: CommandContext, state: ReturnType<typeof docState>, ids: readonly string[], armatureId: string | null): AutoWeightsRequest {

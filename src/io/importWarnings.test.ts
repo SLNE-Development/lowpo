@@ -69,7 +69,6 @@ describe('glTF import warnings for ignored features', () => {
       'Skipped 1 skin(s): bones and weights cannot be imported, so meshes stay in their bind pose: Body',
       'Skipped 1 camera(s): Shot',
       'Skipped 1 light(s): Sun',
-      'Skipped the vertex colours of 1 mesh(es): Hull',
       'Ignored the texture offset, rotation and scale (KHR_texture_transform) of 1 material(s): a_material2',
     ]);
   });

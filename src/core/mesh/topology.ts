@@ -67,5 +67,5 @@ export function compact(mesh: PolyMesh): { mesh: PolyMesh; remap: Int32Array } {
   }
   const faces = mesh.faces.map((f) => f.map((v) => remap[v]));
   const marks = renumberedMarks(mesh, faces, remap);
-  return { mesh: mesh.uvs ? { positions, faces, uvs: mesh.uvs, ...marks } : { positions, faces, ...marks }, remap };
+  return { mesh: { positions, faces, ...(mesh.uvs ? { uvs: mesh.uvs } : {}), ...(mesh.colors ? { colors: mesh.colors } : {}), ...marks }, remap };
 }

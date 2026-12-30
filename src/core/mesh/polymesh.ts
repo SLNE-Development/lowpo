@@ -5,6 +5,10 @@ import { repairShapes } from './shapeKeys';
 import { soupTangents } from './tangents';
 import { markedEdges } from './topology';
 
+/** Named selections as a mesh stores them: existing faces only, ascending and unique. */
+const tidySelections = (selections: Readonly<Record<string, readonly number[]>>, faces: number): Record<string, number[]> =>
+  Object.fromEntries(Object.entries(selections).map(([name, list]) => [name, [...new Set(list)].filter((f) => f < faces).sort((a, b) => a - b)]));
+
 /** Validates untrusted mesh data (project files, MCP input). */
 export const polyMeshSchema = z
   .object({
@@ -15,6 +19,8 @@ export const polyMeshSchema = z
     sharp: z.array(z.tuple([z.number(), z.number()])).optional(),
     faceMaterials: z.array(z.string().nullable()).optional(),
     shapes: z.array(z.object({ name: z.string(), value: z.number().default(0), offsets: z.array(z.number()) })).optional(),
+    selections: z.record(z.string(), z.array(z.number().int().nonnegative())).optional(),
+    colors: z.array(z.array(z.number().min(0).max(1))).optional(),
   })
   .superRefine((m, ctx) => {
     if (m.positions.length % 3 !== 0) {
@@ -32,6 +38,10 @@ export const polyMeshSchema = z
       ctx.addIssue({ code: 'custom', message: 'faceMaterials must have one entry per face' });
       return;
     }
+    if (m.colors && (m.colors.length !== m.faces.length || m.colors.some((c, f) => c.length !== m.faces[f].length * 4))) {
+      ctx.addIssue({ code: 'custom', message: 'colors must hold four numbers (r, g, b, a) per face corner' });
+      return;
+    }
     if (m.uvs) {
       if (m.uvs.length !== m.faces.length) {
         ctx.addIssue({ code: 'custom', message: 'uvs must have one entry per face' });
@@ -42,7 +52,8 @@ export const polyMeshSchema = z
       }
     }
   })
-  // Marked edges that are none are dropped rather than refusing the file.
+  // Marked edges and selected faces that are none are dropped rather than refusing the file.
+  .transform(({ selections, ...m }) => (selections ? { ...m, selections: tidySelections(selections, m.faces.length) } : m))
   .transform((m) => {
     if (!m.seams && !m.sharp && !m.shapes) return m;
     const { seams, sharp, shapes: given, ...mesh } = m;
@@ -76,6 +87,8 @@ export interface TriangleSoup {
   triToFace: Uint32Array;
   /** Texture coordinates, 6 floats per triangle (u, v per corner, same corner order as positions). Only if the mesh has UVs. */
   uvs?: Float32Array;
+  /** Linear vertex colours, 4 floats (r, g, b, a) per corner. Only if the mesh has colours. */
+  colors?: Float32Array;
   /** MikkTSpace tangents, 4 floats (x, y, z, w) per corner in the order of positions; see `soupTangents`. Only if asked for and the mesh has UVs. */
   tangents?: Float32Array;
 }
@@ -203,6 +216,7 @@ export function triangulate(mesh: PolyMesh, shading: boolean | NormalShading = f
   const normals = new Float32Array(triCount * 9);
   const triToFace = new Uint32Array(triCount);
   const uvs = mesh.uvs ? new Float32Array(triCount * 6) : undefined;
+  const colors = mesh.colors ? new Float32Array(triCount * 12) : undefined;
   // Which polygon corner each soup corner is, only for the tangents.
   const cornerOf = uvs && options.tangents ? new Uint32Array(triCount * 3) : undefined;
   const p = mesh.positions;
@@ -226,6 +240,7 @@ export function triangulate(mesh: PolyMesh, shading: boolean | NormalShading = f
         uvs[t * 6 + (c % 3) * 2] = uv[corners[c] * 2];
         uvs[t * 6 + (c % 3) * 2 + 1] = uv[corners[c] * 2 + 1];
       }
+      if (colors) for (let k = 0; k < 4; k++) colors[t * 12 + (c % 3) * 4 + k] = mesh.colors![fi][corners[c] * 4 + k];
       positions[dst] = p[src];
       positions[dst + 1] = p[src + 1];
       positions[dst + 2] = p[src + 2];
@@ -243,8 +258,8 @@ export function triangulate(mesh: PolyMesh, shading: boolean | NormalShading = f
     }
     cornerStart += face.length;
   });
-  if (!uvs) return { positions, normals, triToFace };
-  const soup = { positions, normals, triToFace, uvs };
+  if (!uvs) return { positions, normals, triToFace, ...(colors ? { colors } : {}) };
+  const soup = { positions, normals, triToFace, uvs, ...(colors ? { colors } : {}) };
   return cornerOf ? { ...soup, tangents: soupTangents(soup, cornerOf) } : soup;
 }
 

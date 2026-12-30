@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { execute, selectDocState, useApp } from '../app/store';
 import { materialsOf } from '../core/assets/model';
+import { selectedFaces } from '../core/mesh/selection';
 import { getT } from '../i18n';
 import { activeFormat } from './format';
 import { openPanel } from './layout/layoutStore';
@@ -53,8 +54,16 @@ export async function assigning(run: () => Promise<unknown>): Promise<void> {
   }
 }
 
-/** Gives the objects (default: the selection) the material. */
-export const assignMaterial = (materialId: string, ids?: string[]): Promise<void> => assigning(() => execute('material.assign', ids ? { materialId, ids } : { materialId }));
+/** Whether faces of a mesh are selected in edit mode, which a material then goes to. */
+function facesSelected(): boolean {
+  const { edit, objects } = selectDocState(useApp.getState());
+  const object = edit ? objects[edit.objectId] : undefined;
+  return !!edit && !!object && !object.cuboid && selectedFaces(object.mesh, edit).length > 0;
+}
+
+/** Gives the objects (default: the faces selected in edit mode, else the selected objects) the material. */
+export const assignMaterial = (materialId: string, ids?: string[]): Promise<void> =>
+  assigning(() => (!ids && facesSelected() ? execute('mesh.assign_material', { materialId }) : execute('material.assign', ids ? { materialId, ids } : { materialId })));
 
 /** A new material of the document, not assigned to anything; it is shown in the material tab. */
 export async function createMaterial(): Promise<void> {

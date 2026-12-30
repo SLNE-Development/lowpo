@@ -240,6 +240,11 @@ async function build(state: DocState, items: readonly ExportItem[], ops: ImageOp
       for (let i = 1; i < uvs.length; i += 2) uvs[i] = 1 - uvs[i];
       attributes.TEXCOORD_0 = buffer.accessor(uvs, 'VEC2', ARRAY_BUFFER);
     }
+    // Vertex colours are linear in glTF as they are here; 16 bits hold them exactly.
+    if (tris.colors) {
+      attributes.COLOR_0 = buffer.accessor(Uint16Array.from(tris.colors, (x) => Math.round(x * 65535)), 'VEC4', ARRAY_BUFFER);
+      buffer.accessors[attributes.COLOR_0 as number].normalized = true;
+    }
     // Skinned: the joint of a vertex is one byte up to 256 joints, else two.
     if (tris.joints && tris.skinWeights) {
       attributes.JOINTS_0 = buffer.accessor(joints <= 256 ? Uint8Array.from(tris.joints) : tris.joints, 'VEC4', ARRAY_BUFFER);

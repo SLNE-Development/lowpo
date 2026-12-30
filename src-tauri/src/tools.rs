@@ -163,7 +163,8 @@ pub fn native_tools() -> Vec<NativeTool> {
         visibility keys of empties, an animation in which nothing visible moves, any animation in .obj, .stl, \
         .ply or .usdz; for skins a non-uniform armature scale, a posed bone with a non-uniform scale above other \
         bones, objects attached to a bone, keys on a bound mesh itself, an armature with scale 0, root motion that \
-        cannot be removed), warnings (a list of sentences); files lists the absolute path of \
+        cannot be removed), warnings (a list of sentences), and check with what a quick check of the model found \
+        (flickering coplanar faces, faces that look inwards, ...; see the check parameter); files lists the absolute path of \
         every file written (the main file first). This does not save the project - use file_save for that. \
         Writing a .json over a file another open document belongs to detaches that document from it (listed in \
         detached), and the user is told. Writing a .json is refused while git_pull or git_switch_branch is \
@@ -179,6 +180,12 @@ pub fn native_tools() -> Vec<NativeTool> {
             "type": "boolean",
             "default": false,
             "description": "Export only the selected objects instead of the whole document."
+          },
+          "check": {
+            "type": "string",
+            "enum": EXPORT_CHECKS,
+            "default": "warn",
+            "description": "Quick check for flickering coplanar faces, faces that look inwards, duplicate and degenerate faces (well under a second; models above 60 000 triangles are not checked). warn: the file is written and the result has check { high, medium, low, findings (the worst 5), note } when something was found. fail: nothing is written and an error is returned when there are findings of severity high. off: no check. model_check looks closer, model_fix repairs. Not for .json."
           },
           "animations": {
             "type": "boolean",
@@ -201,7 +208,7 @@ pub fn native_tools() -> Vec<NativeTool> {
       description: "Import a file from disk into the document. A 3D model (.glb, .gltf, .obj, .stl, .ply, .fbx) \
         adds its meshes as new objects, with materials, embedded textures and the node hierarchy where the format \
         has them (nodes become groups or parent objects, see hierarchy), as one undo step; the new objects are \
-        selected. Only the one file is read: an .obj comes in without its .mtl (materials are created by name with default values), and a .gltf must be \
+        selected. An .obj brings its .mtl and the PNG, JPEG and WebP images that one names from the same folder; a .gltf must be \
         self-contained (use .glb otherwise). Triangle formats arrive as triangle meshes; FBX files are converted \
         to Y up and meters. An image (.png, .jpg, .jpeg, .webp) is added as a texture; put it on a material with \
         material_update { id, maps: { baseColor: textureId } }. Files up to 192 MB. Returns the ids and names of \
@@ -215,6 +222,7 @@ pub fn native_tools() -> Vec<NativeTool> {
             "description": "Absolute path of the file to import: .glb, .gltf, .obj, .stl, .ply, .fbx, or an image (.png, .jpg, .jpeg, .webp)."
           },
           "hierarchy": hierarchy_schema(),
+          "materials": materials_schema(),
           "documentId": document_id_schema()
         },
         "required": ["path"],
@@ -260,6 +268,7 @@ pub fn native_tools() -> Vec<NativeTool> {
             "description": "Reuse materials of the document that are equal to imported ones (same name and values) instead of adding copies."
           },
           "hierarchy": hierarchy_schema(),
+          "materials": materials_schema(),
           "documentId": document_id_schema()
         },
         "required": ["path"],
@@ -742,12 +751,24 @@ struct ExportArgs<'a> {
   selection_only: bool,
   animations: Option<bool>,
   clips: Option<Vec<String>>,
+  check: Option<&'a str>,
   document_id: Option<&'a str>,
+}
+
+/// What a check before the export does (`exportChecks` in src/core/check/exportCheck.ts).
+const EXPORT_CHECKS: [&str; 3] = ["warn", "fail", "off"];
+
+fn opt_check(map: &Map<String, Value>) -> Result<Option<&str>, String> {
+  match map.get("check") {
+    None | Some(Value::Null) => Ok(None),
+    Some(Value::String(value)) if EXPORT_CHECKS.contains(&value.as_str()) => Ok(Some(value)),
+    Some(_) => Err("\"check\" must be \"warn\", \"fail\" or \"off\"".into()),
+  }
 }
 
 impl<'a> ExportArgs<'a> {
   fn parse(args: &'a Value) -> Result<Self, String> {
-    let map = object(args, "file_export", &["path", "selectionOnly", "animations", "clips", "documentId"])?;
+    let map = object(args, "file_export", &["path", "selectionOnly", "animations", "clips", "check", "documentId"])?;
     let path = req_str(map, "path")?;
     require_absolute(path)?;
     let format = files::extension(path);
@@ -763,6 +784,7 @@ impl<'a> ExportArgs<'a> {
       selection_only: opt_bool(map, "selectionOnly")?.unwrap_or(false),
       animations: opt_bool(map, "animations")?,
       clips: opt_str_list(map, "clips")?,
+      check: opt_check(map)?,
       document_id: opt_str(map, "documentId")?,
     })
   }
@@ -788,17 +810,38 @@ fn opt_hierarchy(map: &Map<String, Value>) -> Result<Option<&str>, String> {
   }
 }
 
+/// What a mesh with several materials becomes (`importMaterials` in src/core/types.ts).
+const IMPORT_MATERIALS: [&str; 2] = ["split", "faces"];
+
+fn materials_schema() -> Value {
+  json!({
+    "type": "string",
+    "enum": IMPORT_MATERIALS,
+    "default": "split",
+    "description": "Only for .obj, .glb, .gltf and .fbx: what a mesh with several materials becomes. split (default): one object per material. faces: ONE object whose faces have different materials, welded where they meet."
+  })
+}
+
+fn opt_materials(map: &Map<String, Value>) -> Result<Option<&str>, String> {
+  match map.get("materials") {
+    None | Some(Value::Null) => Ok(None),
+    Some(Value::String(value)) if IMPORT_MATERIALS.contains(&value.as_str()) => Ok(Some(value)),
+    Some(_) => Err("\"materials\" must be \"split\" or \"faces\"".into()),
+  }
+}
+
 struct ImportArgs<'a> {
   path: &'a str,
   format: String,
   is_image: bool,
   hierarchy: Option<&'a str>,
+  materials: Option<&'a str>,
   document_id: Option<&'a str>,
 }
 
 impl<'a> ImportArgs<'a> {
   fn parse(args: &'a Value) -> Result<Self, String> {
-    let map = object(args, "file_import", &["path", "hierarchy", "documentId"])?;
+    let map = object(args, "file_import", &["path", "hierarchy", "materials", "documentId"])?;
     let path = req_str(map, "path")?;
     require_absolute(path)?;
     let format = files::extension(path);
@@ -814,7 +857,14 @@ impl<'a> ImportArgs<'a> {
       };
       return Err(format!("Cannot import .{format} files. Supported import formats: {IMPORT_FORMATS}.{hint}"));
     }
-    Ok(Self { path, format, is_image, hierarchy: opt_hierarchy(map)?, document_id: opt_str(map, "documentId")? })
+    Ok(Self {
+      path,
+      format,
+      is_image,
+      hierarchy: opt_hierarchy(map)?,
+      materials: opt_materials(map)?,
+      document_id: opt_str(map, "documentId")?,
+    })
   }
 }
 
@@ -828,8 +878,8 @@ struct PlaceArgs<'a> {
 
 impl<'a> PlaceArgs<'a> {
   fn parse(args: &'a Value) -> Result<Self, String> {
-    const KEYS: [&str; 9] =
-      ["path", "position", "rotation", "scale", "groupId", "name", "reuseMaterials", "hierarchy", "documentId"];
+    const KEYS: [&str; 10] =
+      ["path", "position", "rotation", "scale", "groupId", "name", "reuseMaterials", "hierarchy", "materials", "documentId"];
     let map = object(args, "scene_place_model", &KEYS)?;
     let path = req_str(map, "path")?;
     require_absolute(path)?;
@@ -885,6 +935,9 @@ impl<'a> PlaceArgs<'a> {
     }
     if let Some(hierarchy) = opt_hierarchy(map)? {
       placement.insert("hierarchy".into(), json!(hierarchy));
+    }
+    if let Some(materials) = opt_materials(map)? {
+      placement.insert("materials".into(), json!(materials));
     }
     Ok(Self { path, format, placement, document_id: opt_str(map, "documentId")? })
   }
@@ -1097,7 +1150,7 @@ async fn finish_open<F: Frontend>(frontend: &F, path: &str, locked: Option<bool>
 }
 
 async fn file_export<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, String> {
-  let ExportArgs { path, format, selection_only, animations, clips, document_id } = ExportArgs::parse(args)?;
+  let ExportArgs { path, format, selection_only, animations, clips, check, document_id } = ExportArgs::parse(args)?;
 
   // A Minecraft model may be open as a document. Which one is exported is fixed now: the visible tab may change.
   let active = match document_id {
@@ -1111,6 +1164,9 @@ async fn file_export<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, S
   }
   if let Some(clips) = clips {
     params["clips"] = json!(clips);
+  }
+  if let Some(check) = check {
+    params["check"] = json!(check);
   }
   let exported = frontend.call("export.file", with_document(params, document_id), FILE_TIMEOUT).await?;
   if format == "json" {
@@ -1158,6 +1214,10 @@ async fn file_export<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, S
   if let Some(warnings) = exported.get("warnings").filter(|list| list.as_array().is_some_and(|items| !items.is_empty())) {
     result["warnings"] = warnings.clone();
   }
+  // What the check of the model found.
+  if let Some(check) = exported.get("check").filter(|found| found.is_object()) {
+    result["check"] = check.clone();
+  }
   if format == "json" {
     add_replaced(&mut result, files_replaced(frontend, path, document_id).await);
   }
@@ -1165,7 +1225,7 @@ async fn file_export<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, S
 }
 
 async fn file_import<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, String> {
-  let ImportArgs { path, format, is_image, hierarchy, document_id } = ImportArgs::parse(args)?;
+  let ImportArgs { path, format, is_image, hierarchy, materials, document_id } = ImportArgs::parse(args)?;
   let bytes = files::read_bytes_limited(path).await?;
   if bytes.is_empty() {
     return Err(format!("\"{path}\" is empty"));
@@ -1187,6 +1247,13 @@ async fn file_import<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, S
     let mut params = json!({ "format": format, "name": file_name(path), "base64": files::encode_base64(&bytes) });
     if let Some(hierarchy) = hierarchy {
       params["hierarchy"] = json!(hierarchy);
+    }
+    if let Some(materials) = materials {
+      params["materials"] = json!(materials);
+    }
+    // The editor reads the .mtl and its images from there.
+    if format == "obj" {
+      params["path"] = json!(path);
     }
     frontend.call("import.file", with_document(params, document_id), FILE_TIMEOUT).await?
   };
@@ -1210,6 +1277,9 @@ async fn scene_place_model<F: Frontend>(frontend: &F, args: &Value) -> Result<Va
     params.insert("text".into(), json!(text));
   } else {
     params.insert("base64".into(), json!(files::encode_base64(&bytes)));
+    if format == "obj" {
+      params.insert("path".into(), json!(path));
+    }
   }
   let placed = frontend
     .call("import.file", with_document(Value::Object(params), document_id), FILE_TIMEOUT)

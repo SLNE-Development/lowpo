@@ -42,6 +42,10 @@ export interface Finding {
   severity: Severity;
   /** m² concerned (coplanar, hidden, flipped, ...). */
   area?: number;
+  /** m² of it that can be seen from outside or from within a room. */
+  visibleArea?: number;
+  /** Places (planes, parts, holes, faces) this finding stands for. */
+  count?: number;
   /** World space, metres. */
   position: Vec3;
   a?: FindingPart;

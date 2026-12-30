@@ -89,7 +89,7 @@ export function dropUnused(mesh: PolyMesh): { mesh: PolyMesh; remap: Int32Array 
   if (positions.length === mesh.positions.length) return { mesh, remap };
   const faces = mesh.faces.map((f) => f.map((v) => remap[v]));
   const marks = renumberedMarks(mesh, faces, remap);
-  return { mesh: mesh.uvs ? { positions, faces, uvs: mesh.uvs, ...marks } : { positions, faces, ...marks }, remap };
+  return { mesh: { positions, faces, ...(mesh.uvs ? { uvs: mesh.uvs } : {}), ...(mesh.colors ? { colors: mesh.colors } : {}), ...marks }, remap };
 }
 
 /** The old indices of the vertices that a `remap` (-1 = gone) keeps, by new index. */

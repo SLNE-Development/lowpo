@@ -91,8 +91,9 @@ function outwardness(type: PrimitiveType, mesh: PolyMesh, face: readonly number[
   return dot(n, [c[0] - center[0], c[1] - center[1], c[2] - center[2]]);
 }
 
-// The arc is not star-shaped around the origin; it has its own checks below.
-const closedTypes = primitiveTypes.filter((t) => t !== 'plane' && t !== 'arc');
+// These are not star-shaped around the origin; the arc has its own checks below, the others in primitivesMore.test.ts.
+const special: readonly PrimitiveType[] = ['plane', 'arc', 'grid', 'pipe', 'hemisphere', 'wedge', 'stairs', 'ramp', 'spiral_stairs', 'arch'];
+const closedTypes = primitiveTypes.filter((t) => !special.includes(t));
 
 const variants: [PrimitiveType, Partial<PrimitiveShape>][] = [
   ...closedTypes.map((t): [PrimitiveType, Partial<PrimitiveShape>] => [t, {}]),

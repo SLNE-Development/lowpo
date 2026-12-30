@@ -22,6 +22,7 @@ import { skinnedBy } from '../core/rig/skinning';
 import { own } from '../core/state';
 import type { Animation, Armature, DocState, PolyMesh, Transform, Vec3 } from '../core/types';
 import type { ObjectNode, LowpoNode } from './gltfNodes';
+import { turnedColors } from '../core/mesh/cornerColors';
 import { pickFaces } from '../core/mesh/faceMaterials';
 import { bakeMesh, transformMatrix, withFixedNormals, type ExportItem, type SkinVertices } from './scene';
 
@@ -102,7 +103,7 @@ function reversed(mesh: PolyMesh): PolyMesh {
     for (let c = uv.length / 2 - 1; c >= 1; c--) out.push(uv[c * 2], uv[c * 2 + 1]);
     return out;
   });
-  return { ...mesh, faces, ...(uvs ? { uvs } : {}) };
+  return { ...mesh, faces, ...(uvs ? { uvs } : {}), ...turnedColors(mesh, true) };
 }
 
 /**

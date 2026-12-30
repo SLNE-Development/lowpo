@@ -2,6 +2,8 @@
 // src/batch over the Rust backend and registered as `services.batch`; tests use an in-memory one (batch/testing.ts).
 // Nothing here opens a tab: documents are read into contexts of their own (batch/headless.ts).
 
+import type { FileOutcome, FileTaskItem, FileTaskOptions } from './run';
+
 /** A file found on disk. */
 export interface BatchFile {
   /** Absolute path with forward slashes. */
@@ -33,4 +35,6 @@ export interface BatchService {
   files: BatchFileService;
   /** Processor threads a job may use. */
   cores: number;
+  /** Runs a named file task in several workers (batch/run.ts; call `runFileTask`). Absent = one file after the other in this thread. */
+  runTask?<R>(name: string, items: readonly FileTaskItem[], params: unknown, options: FileTaskOptions<R>): Promise<FileOutcome<R>[]>;
 }

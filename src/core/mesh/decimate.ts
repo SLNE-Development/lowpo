@@ -1,10 +1,11 @@
 // Fewer triangles for the same shape: edge collapses in the order of their quadric error (Garland/Heckbert). DOM-free.
 //
-// Edges that must stay visible are "lines": the outline of an open mesh, material borders, UV seams, marked seams and
+// Edges that must stay visible are "lines": the outline of an open mesh, material and colour borders, UV seams, marked seams and
 // sharp edges. A vertex on a line only slides along it, a corner of lines stays, and nothing collapses across. Where that
 // keeps a target out of reach, corners may move along their lines too (never across a face, so no border opens).
 import type { Edge, PolyMesh } from '../types';
 import { carry, copiedSources, type MeshSources, type VertexSource } from './attributes';
+import { colorsDiffer, patchedColors } from './colorPatches';
 import { pickFaces } from './faceMaterials';
 import { deviation, meshTriangles, surfaceArea } from './nearest';
 
@@ -14,6 +15,7 @@ const UV_SEAM = 4;
 const SEAM = 8;
 const SHARP = 16;
 const LOCKED = 32;
+const COLOR = 64;
 
 /** How strongly a line keeps its course, relative to the surface. */
 const LINE_WEIGHT = 8;
@@ -393,6 +395,7 @@ function collapse(mesh: PolyMesh, target: number, force: boolean, log?: number[]
         // More than two faces, or two that run the same way.
         if (n > 2 || triangles[other] === a) flags |= LOCKED;
         if (mesh.faceMaterials && (mesh.faceMaterials[faceOf[t]] ?? null) !== (mesh.faceMaterials[faceOf[o]] ?? null)) flags |= MATERIAL;
+        if (mesh.colors && faceOf[t] !== faceOf[o] && [a, b].some((v) => colorsDiffer(mesh.colors!, faceOf[t], mesh.faces[faceOf[t]].indexOf(v), faceOf[o], mesh.faces[faceOf[o]].indexOf(v)))) flags |= COLOR;
         if (uvs) {
           const i = t * 6 + k * 2;
           const j = t * 6 + ((k + 1) % 3) * 2;
@@ -876,5 +879,5 @@ function collapse(mesh: PolyMesh, target: number, force: boolean, log?: number[]
     }),
     faces: origin,
   });
-  return carry(mesh, result, sources, marks);
+  return carry(mesh, mesh.colors ? { ...result, colors: patchedColors(mesh, mesh.colors, result.faces, sources()) } : result, sources, marks);
 }

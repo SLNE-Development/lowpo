@@ -2,6 +2,7 @@
 // object's transform is composed with that exactly. Plain maths, no three.js (core is DOM-free).
 // Rotating / scaling single transforms about a pivot is in transformMath.ts; this composes whole matrices,
 // which is exact also where the result is no longer a position / rotation / scale (then it is baked).
+import { turnedColors } from './mesh/cornerColors';
 import { linearPart, turnedShapes } from './mesh/shapeKeys';
 import { transformMatrix, type Mat } from './modifiers/boolean';
 import { determinant, matrixEuler } from './transformMath';
@@ -92,7 +93,7 @@ export function bakeMatrix(mesh: PolyMesh, m: Mat): PolyMesh {
     for (let c = uv.length / 2 - 1; c >= 1; c--) out.push(uv[c * 2], uv[c * 2 + 1]);
     return out;
   });
-  return { ...mesh, positions, faces, ...(uvs ? { uvs } : {}) };
+  return { ...mesh, positions, faces, ...(uvs ? { uvs } : {}), ...turnedColors(mesh, true) };
 }
 
 /**

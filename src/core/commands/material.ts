@@ -88,7 +88,7 @@ function assign(state: DocState, objectIds: readonly string[], materialId: strin
 }
 
 /** `state` without the material: nothing (object, override or asset part) refers to it any more. */
-function removeMaterial(state: DocState, materialId: string): DocState {
+export function removeMaterial(state: DocState, materialId: string): DocState {
   const materials = { ...state.materials };
   delete materials[materialId];
   let assets = state.assets;

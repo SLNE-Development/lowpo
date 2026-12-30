@@ -2,6 +2,7 @@
 import { describeBounds, objectWorldBounds, worldBounds } from '../bounds';
 import { parentInfo } from '../hierarchy';
 import { initModifiers } from '../modifiers/evaluate';
+import { needsEngine } from '../modifiers/kinds';
 import type { DocState } from '../types';
 import { docState, type CommandContext } from './registry';
 
@@ -16,7 +17,7 @@ export function boundsResult(state: DocState, ids: readonly string[]) {
  * per object its world bounds, plus the union. Loads the boolean engine first if one of them needs it.
  */
 export async function objectResults(ctx: CommandContext, ids: readonly string[]) {
-  if (ids.some((id) => docState(ctx).objects[id]?.modifiers.some((m) => m.type === 'boolean' && m.enabled))) {
+  if (ids.some((id) => needsEngine(docState(ctx).objects[id]?.modifiers ?? []))) {
     await initModifiers().catch(() => {});
   }
   const state = docState(ctx);

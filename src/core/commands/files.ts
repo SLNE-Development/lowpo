@@ -1,13 +1,15 @@
 import { z } from 'zod';
 import { shownLaterInClips } from '../animationShown';
 import { flattenAssets } from '../assets/model';
+import { readSideFiles } from '../batch/load';
+import { checkForExport, exportChecks, type ExportCheck } from '../check/exportCheck';
 import { pickClips } from '../clips';
 import { isMinecraft } from '../formats';
 import { exportJavaModel } from '../minecraft/javaExport';
 import { parseProject } from '../project';
 import { resolveGroupId } from '../refs';
 import { activeDoc } from '../state';
-import { exportFormats, importFormats, importHierarchies } from '../types';
+import { exportFormats, importFormats, importHierarchies, importMaterials } from '../types';
 import type { ExportFormat, ImportedScene } from '../types';
 import { addImported, addMaterials, projectToScene } from './importScene';
 import { defineCommand, docState, updateDocState, type CommandContext } from './registry';
@@ -17,7 +19,7 @@ export { addImported } from './importScene';
 /** Upper limit for an imported file: 256 MB of base64 (192 MB on disk). */
 export const MAX_IMPORT_BASE64 = 256 * 1024 * 1024;
 
-async function exportFile(ctx: CommandContext, format: ExportFormat, selectionOnly: boolean, name?: string, animations = true, clips?: readonly string[]) {
+async function exportFile(ctx: CommandContext, format: ExportFormat, selectionOnly: boolean, name?: string, animations = true, clips?: readonly string[], check: ExportCheck = 'warn') {
   const state = docState(ctx);
   if (format === 'json') {
     // Minecraft Java model: written by core itself; the export flag of elements decides, not visibility.
@@ -35,6 +37,10 @@ async function exportFile(ctx: CommandContext, format: ExportFormat, selectionOn
   if (!ids.some((id) => state.objects[id]?.visible) && !(gltf && animations && shownLaterInClips(state, ids, picked).length > 0)) {
     throw new Error(selectionOnly ? 'Nothing to export: all selected objects are hidden' : 'Nothing to export: the document has no visible objects');
   }
+  const found = check === 'off' ? undefined : checkForExport(state, name ?? activeDoc(ctx.get()).name, selectionOnly ? ids.filter((id) => state.objects[id]?.visible) : undefined);
+  if (check === 'fail' && found && found.high > 0) {
+    throw new Error(`Not exported, the check found ${found.high} serious ${found.high === 1 ? 'error' : 'errors'}: ${found.findings.map((f) => f.message).join('; ')}. Repair with model.fix, or export with check "warn".`);
+  }
   // Placed assets and instance sets are written as plain objects (one per part and instance; core/assets).
   const flat = flattenAssets(state);
   const result = await ctx.services.exporter.export(flat, {
@@ -46,8 +52,13 @@ async function exportFile(ctx: CommandContext, format: ExportFormat, selectionOn
     animations,
     ...(clips ? { clips } : {}),
   });
-  return { format, ...result };
+  return { format, ...result, ...(found ? { check: found } : {}) };
 }
+
+const checkParam = z
+  .enum(exportChecks)
+  .default('warn')
+  .describe('A quick check of what is exported for flickering coplanar faces, faces that look inwards, duplicate and degenerate faces (well under a second; models above 60 000 triangles are not checked): warn = the result gets check: { high, medium, low, findings (the worst 5), note } when there is something; fail = an error instead of an export when there are findings of severity high; off. model.check looks closer, model.fix repairs. Not for json.');
 
 const clipsParam = z
   .array(z.string().min(1))
@@ -78,7 +89,7 @@ function stem(name: string): string {
 }
 
 const formatNotes =
-  'glb = binary glTF 2.0 in one file (usually what you want); gltf = glTF JSON text with everything embedded as base64 (about a third larger); obj = Wavefront OBJ with polygons kept as polygons, in world space, plus mtl (material library text), mtlName and files (the texture images as { name, base64 }) that belong next to the .obj; stl = binary STL, triangles in world space, no materials or UVs; ply = binary PLY, triangles in world space with normals and UVs, no materials; usdz = USD archive for AR viewers, textures re-encoded and limited to 4096 px; json = Minecraft Java block/item model (Minecraft Java documents only): the model JSON as text, written for the target version of the document, with every cuboid element whose export flag is on (visibility does not matter), textures as resource locations, and fileName (the model file name). Transparency of materials: glb and gltf keep alphaMode, opacity, alphaCutoff and doubleSided (the cutoff only of cutout materials); usdz takes opacity and cutout, not doubleSided; obj writes d and, where the base colour image has transparent pixels, a greyscale map_d image of its alpha, with a cutout\'s cutoff baked into it as black and white';
+  'glb = binary glTF 2.0 in one file (usually what you want); gltf = glTF JSON text with everything embedded as base64 (about a third larger); obj = Wavefront OBJ with polygons kept as polygons, in world space, plus mtl (material library text), mtlName and files (the texture images as { name, base64 }) that belong next to the .obj; stl = binary STL, triangles in world space, no materials or UVs; ply = binary PLY, triangles in world space with normals, UVs and vertex colours, no materials; usdz = USD archive for AR viewers, textures re-encoded and limited to 4096 px; json = Minecraft Java block/item model (Minecraft Java documents only): the model JSON as text, written for the target version of the document, with every cuboid element whose export flag is on (visibility does not matter), textures as resource locations, and fileName (the model file name). Transparency of materials: glb and gltf keep alphaMode, opacity, alphaCutoff and doubleSided (the cutoff only of cutout materials); usdz takes opacity and cutout, not doubleSided; obj writes d and, where the base colour image has transparent pixels, a greyscale map_d image of its alpha, with a cutout\'s cutoff baked into it as black and white';
 
 export const fileCommands = [
   defineCommand({
@@ -91,9 +102,10 @@ export const fileCommands = [
       name: z.string().min(1).optional().describe('File name without extension, used by obj to name its .mtl and image files.'),
       animations: z.boolean().default(true).describe('glb and gltf: write the keyframe animation (anim.*) as glTF animations, one per clip. false = the static pose only. Other formats never contain it.'),
       clips: clipsParam,
+      check: checkParam,
     }),
     run(ctx, p) {
-      return exportFile(ctx, p.format, p.selectionOnly, p.name, p.animations, p.clips);
+      return exportFile(ctx, p.format, p.selectionOnly, p.name, p.animations, p.clips, p.check);
     },
   }),
 
@@ -107,9 +119,10 @@ export const fileCommands = [
       selectionOnly: z.boolean().default(false),
       animations: z.boolean().default(true).describe('Write the keyframe animation as glTF animations, one per clip (default). false = the static pose only.'),
       clips: clipsParam,
+      check: checkParam,
     }),
     run(ctx, p) {
-      return exportFile(ctx, p.binary ? 'glb' : 'gltf', p.selectionOnly, undefined, p.animations, p.clips);
+      return exportFile(ctx, p.binary ? 'glb' : 'gltf', p.selectionOnly, undefined, p.animations, p.clips, p.check);
     },
   }),
 
@@ -120,9 +133,9 @@ export const fileCommands = [
 
 Placement: the imported model is treated as one unit with its own origin (the origin of the file's coordinates). scale (one factor, or [x, y, z] along the model's own axes) and then rotation (Euler XYZ in degrees) are applied about that origin, then the origin is put at position (world space, meters). Each object's transform is composed with this exactly, so the parts keep their arrangement; the default places the model as it is in the file. groupName wraps everything that was imported, the file's own group hierarchy included, in ONE new group of that name (returned as groupId), so the model can be selected as a whole with group.select; groupId (a group id or name, null = top level) is the existing group that gets the new group, or without groupName the imported top-level objects and groups.
 
-Materials: with reuseMaterials (default true) an imported material is not added when the document already has the same one, i.e. same name (a ".001" style suffix is ignored), same colours and values, and byte-identical texture images in the same slots; the existing material is assigned instead. Identical textures (same image file bytes, same size) are reused the same way. So importing ten machines that share "Steel" leaves one "Steel". A material that differs in any value is added under a unique name. reuseMaterials false always adds copies. OBJ files name their materials without values (the .mtl is a separate file), so an OBJ material reuses an existing material of the same name.
+Materials: with reuseMaterials (default true) an imported material is not added when the document already has the same one, i.e. same name (a ".001" style suffix is ignored), same colours and values, and byte-identical texture images in the same slots; the existing material is assigned instead. Identical textures (same image file bytes, same size) are reused the same way. So importing ten machines that share "Steel" leaves one "Steel". A material that differs in any value is added under a unique name. reuseMaterials false always adds copies. OBJ files name their materials without values; the values and textures come from the .mtl next to the file (path or files). A material that is in no .mtl reuses an existing material of the same name.
 
-Formats: glb / gltf (hierarchy, PBR materials, embedded textures; a .gltf must be self-contained; names are kept exactly; files written by Lowpo come back with their polygons (quads, n-gons), corner UVs and marked seams and sharp edges, other glTF files as triangles), obj (polygons and UVs kept; materials by name only), stl and ply (one object, no materials), fbx (meshes, hierarchy, basic materials, embedded textures; converted to Y up and meters), lowpo (a Lowpo project file: ALL its objects with their modifiers, visibility, metadata, animation keys (frames converted to this document\'s fps, keeping the time in seconds), instance sets, asset links and definitions (one the document already has, by file or content, is reused), groups, materials and textures are merged into this document under new ids; boolean modifiers keep pointing at the merged copies of their targets; only the keys of the active clip are merged, not the bone keys, the other clips, the root object, the camera animation or the named areas, which warnings says). Triangle formats come in as triangle meshes with vertices at the same position welded. Parent nodes become groups; world transforms are kept as object transforms where possible and baked into the vertices otherwise (shear, mirroring; this also happens for a non-uniform or negative placement scale on rotated objects). In glb and gltf files that Lowpo wrote with parents or empties, or that have skins or animations, nodes become objects with parents instead, and nodes without a mesh empties (hierarchy chooses); glTF skins come in as armatures with their bones, rest pose (from the inverse bind matrices), static pose and the weights of the bound meshes (at most 4 per vertex; a common scale of the inverse bind matrices goes to the armature object), unless hierarchy is groups. Animations, cameras and lights are not imported.
+Formats: glb / gltf (hierarchy, PBR materials, embedded textures; a .gltf must be self-contained; names are kept exactly; files written by Lowpo come back with their polygons (quads, n-gons), corner UVs and marked seams and sharp edges, other glTF files as triangles), obj (polygons and UVs kept; materials and textures from its .mtl), stl and ply (one object, no materials; ply with vertex colours), fbx (meshes, hierarchy, basic materials, embedded textures; converted to Y up and meters), lowpo (a Lowpo project file: ALL its objects with their modifiers, visibility, metadata, animation keys (frames converted to this document\'s fps, keeping the time in seconds), instance sets, asset links and definitions (one the document already has, by file or content, is reused), groups, materials and textures are merged into this document under new ids; boolean modifiers keep pointing at the merged copies of their targets; only the keys of the active clip are merged, not the bone keys, the other clips, the root object, the camera animation or the named areas, which warnings says). Triangle formats come in as triangle meshes with vertices at the same position welded. Parent nodes become groups; world transforms are kept as object transforms where possible and baked into the vertices otherwise (shear, mirroring; this also happens for a non-uniform or negative placement scale on rotated objects). In glb and gltf files that Lowpo wrote with parents or empties, or that have skins or animations, nodes become objects with parents instead, and nodes without a mesh empties (hierarchy chooses); glTF skins come in as armatures with their bones, rest pose (from the inverse bind matrices), static pose and the weights of the bound meshes (at most 4 per vertex; a common scale of the inverse bind matrices goes to the armature object), unless hierarchy is groups. Animations, cameras and lights are not imported.
 
 Returns objects, groups, materials and textures as { id, name } (materials and textures with reused: true when an existing one was used), reused: { materials, textures } (counts), groupId (only with groupName), bounds: { min, max } (world-space box around everything added, after the placement) and warnings about anything that was skipped (e.g. textures in separate files). Names are made unique in the document, so compare the returned names if you rely on them.`,
     params: z.object({
@@ -130,6 +143,11 @@ Returns objects, groups, materials and textures as { id, name } (materials and t
       name: z.string().min(1).describe('File name, e.g. "chair.glb".'),
       base64: z.string().optional().describe('The file as base64 (no data: prefix).'),
       text: z.string().optional().describe('The file as text, for text formats.'),
+      path: z.string().optional().describe('obj: absolute path the file was read from. Its .mtl and the images that one names are then read from there too.'),
+      files: z
+        .array(z.object({ name: z.string().min(1), base64: z.string() }))
+        .optional()
+        .describe('obj: the .mtl and its images, if there is no path to read them from; name exactly as the .obj or .mtl writes it.'),
       position: finiteVec3.optional().describe('Where the origin of the imported model is put, in world space (meters). Default [0, 0, 0].'),
       rotation: finiteVec3.optional().describe('Rotation of the whole model about its origin, Euler XYZ in degrees. Default [0, 0, 0].'),
       scale: z
@@ -143,6 +161,10 @@ Returns objects, groups, materials and textures as { id, name } (materials and t
         .enum(importHierarchies)
         .default('auto')
         .describe('glb and gltf: what the nodes become. objects = objects with parents (scene.set_parent), nodes without a mesh as empties; groups = parent nodes as groups; auto = objects if Lowpo wrote the file with parents or empties, or if it has skins or animations, else groups. With objects and auto, skins become armatures with bones and weights; with groups they are left out. Cameras and lights are left out. Minecraft documents always use groups.'),
+      materials: z
+        .enum(importMaterials)
+        .default('split')
+        .describe('obj, glb, gltf and fbx: what a mesh with several materials becomes. split = one object per material; faces = ONE object whose faces have different materials, welded where they meet (an OBJ object with several usemtl, a glTF mesh with several primitives).'),
       reuseMaterials: z.boolean().default(true).describe('Use identical existing materials and textures instead of adding copies.'),
     }),
     async run(ctx, p) {
@@ -164,7 +186,11 @@ Returns objects, groups, materials and textures as { id, name } (materials and t
         // Minecraft documents have neither parents nor empties; there the structure can only survive as groups.
         const hierarchy = isMinecraft(docState(ctx)) ? 'groups' : p.hierarchy;
         if (!ctx.services.importer) throw new Error('The importer is not ready yet');
-        scene = await ctx.services.importer.import({ format: p.format, name: p.name, base64: p.base64, text: p.text, hierarchy });
+        let files = p.files;
+        if (p.format === 'obj' && !files && p.path !== undefined && ctx.services.batch) {
+          files = await readSideFiles(ctx.services.batch.files, p.path, p.text ?? utf8FromBase64(p.base64 ?? ''));
+        }
+        scene = await ctx.services.importer.import({ format: p.format, name: p.name, base64: p.base64, text: p.text, hierarchy, files, ...(p.materials === 'faces' ? { materials: p.materials } : {}) });
       }
       // Built against the state as it is now, after the (asynchronous) parsing.
       const current = docState(ctx);

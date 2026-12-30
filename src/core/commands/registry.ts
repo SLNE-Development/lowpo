@@ -4,6 +4,7 @@ import { pruneRootObject } from '../rootMotion';
 import { followParents, type FollowOptions } from '../followParents';
 import { originStep, stepDetail } from '../history';
 import { pushHistory } from '../historyMemory';
+import { syncCurves } from '../curve';
 import { commandAllowedIn, docFormat, formatError } from '../formats';
 import { textureProblem } from '../materials';
 import { syncCuboids } from '../minecraft/cuboid';
@@ -76,11 +77,13 @@ export function updateDocState(ctx: CommandContext, update: (state: DocState) =>
   ctx.set((app) => {
     const doc = activeDoc(app);
     // Cuboid elements keep their derived mesh (and a unit scale) whatever the command changed.
-    const followed = followParents(doc.state, syncCuboids(doc.state, update(doc.state)), options);
+    // A curve goes with the mesh it made: one whose mesh was edited directly is dropped (core/curve.ts).
+    const curved = syncCurves(doc.state, syncCuboids(doc.state, update(doc.state)));
+    const followed = followParents(doc.state, curved.state, options);
     // What bound meshes and attached objects point to in an armature cannot be gone (core/rig/edit.ts).
     const rigged = repairRig(followed.state.objects);
     const updated = rigged === followed.state.objects ? followed.state : { ...followed.state, objects: rigged };
-    warnings = followed.warnings;
+    warnings = [...curved.warnings, ...followed.warnings];
     // Animation tracks cannot outlive their objects (whichever command deleted them).
     const animated = (updated.animation || updated.clips) && updated.objects !== doc.state.objects ? pruneAnimation(updated) : updated;
     // The root object of root motion cannot outlive its object either.

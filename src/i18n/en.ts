@@ -2,7 +2,9 @@ import type { SkipCode } from '../core/textureLibrary';
 import { agentToolCommandTitles, agentToolsEn } from './agentTools';
 import type { Dictionary, HintPart } from './de';
 import { clipsEn } from './clips.en';
+import { modifierFieldsEn, modifierNamesEn } from './modifierFields';
 import { parentingEn } from './parenting.en';
+import { morePrimitiveParamsEn, morePrimitivesEn } from './profiles.en';
 import { rigEn } from './rig.en';
 import { settingsEn } from './settings.en';
 import { shortcutsEn } from './shortcuts.en';
@@ -279,6 +281,7 @@ export const en: Dictionary = {
     cone: 'Cone',
     torus: 'Torus',
     arc: 'Arc',
+    ...morePrimitivesEn,
   },
 
   shapes: {
@@ -499,6 +502,7 @@ export const en: Dictionary = {
       array: 'Array',
       boolean: 'Boolean',
       decimate: 'Decimate',
+      ...modifierNamesEn,
     },
     menuNames: {
       mirror: 'Mirror',
@@ -506,7 +510,9 @@ export const en: Dictionary = {
       array: 'Array',
       boolean: 'Boolean',
       decimate: 'Decimate',
+      ...modifierNamesEn,
     },
+    fields: modifierFieldsEn,
     enabled: (modifier) => `${modifier} enabled`,
     enable: 'Enable',
     disable: 'Disable',
@@ -647,6 +653,7 @@ export const en: Dictionary = {
       bold: 'Bold',
       italic: 'Italic',
       text: 'Text',
+      ...morePrimitiveParamsEn,
     },
     values: {
       center: 'Center',

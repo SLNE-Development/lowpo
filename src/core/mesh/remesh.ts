@@ -3,6 +3,7 @@
 // place on it. DOM-free.
 import type { PolyMesh, Vec3 } from '../types';
 import { carry, type VertexSource } from './attributes';
+import { patchedColors } from './colorPatches';
 import { extent } from './decimate';
 import { latticeOf } from './lattice';
 import { deviation, meshTriangles, NearestSurface, surfaceArea } from './nearest';
@@ -100,7 +101,7 @@ function uvIslands(mesh: PolyMesh): Int32Array {
 }
 
 function takeOver(before: PolyMesh, bare: PolyMesh): PolyMesh {
-  if (!before.uvs && !before.weights && !before.faceMaterials && !before.shapes) return bare;
+  if (!before.uvs && !before.weights && !before.faceMaterials && !before.shapes && !before.colors && !before.selections) return bare;
   const { triangles, faceOf } = meshTriangles(before);
   const surface = new NearestSurface(before.positions, triangles);
   const p = bare.positions;
@@ -146,7 +147,8 @@ function takeOver(before: PolyMesh, bare: PolyMesh): PolyMesh {
     });
   }
   const { seams: _seams, sharp: _sharp, ...source } = before;
-  return carry(source, uvs ? { ...bare, uvs } : bare, () => ({ vertices, faces }));
+  const colors = before.colors && patchedColors(before, before.colors, bare.faces, { vertices, faces });
+  return carry(source, { ...bare, ...(uvs ? { uvs } : {}), ...(colors ? { colors } : {}) }, () => ({ vertices, faces }));
 }
 
 // ---------------------------------------------------------------------------------------------------------

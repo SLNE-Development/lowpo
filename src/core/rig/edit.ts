@@ -244,8 +244,9 @@ export function deleteBones(armature: Armature, ids: ReadonlySet<string>): { arm
     });
   const pose: Record<string, BonePose> = {};
   for (const [id, p] of Object.entries(armature.pose ?? {})) if (!ids.has(id)) pose[id] = p;
-  const { pose: _pose, ...rest } = armature;
-  return { armature: { ...rest, bones: snapConnected(bones) as Bone[], ...(Object.keys(pose).length > 0 ? { pose } : {}) }, heir, weightHeir };
+  const { pose: _pose, poses: saved, ...rest } = armature;
+  const poses = saved?.map((s) => ({ ...s, bones: Object.fromEntries(Object.entries(s.bones).filter(([id]) => !ids.has(id))) }));
+  return { armature: { ...rest, bones: snapConnected(bones) as Bone[], ...(Object.keys(pose).length > 0 ? { pose } : {}), ...(poses ? { poses } : {}) }, heir, weightHeir };
 }
 
 /**
@@ -341,6 +342,7 @@ export function describeBone(armature: Armature, bone: Bone, space: Space = ARMA
     rotation: bone.rotation,
     connected: bone.connected === true,
     deform: bone.deform !== false,
+    ...(bone.limits ? { limits: bone.limits } : {}),
   };
 }
 

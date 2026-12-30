@@ -298,6 +298,8 @@ export function createImagingService(decodeOther?: DecodeOther, cacheBytes = 384
       return { width, height, pixels: await decode(texture.data, texture.mimeType, width, height) };
     },
 
+    encode,
+
     async regionTransparent(texture, rect) {
       const { width, height, pixels } = await service.pixels(texture);
       // Every pixel the rectangle touches, clipped to the image.

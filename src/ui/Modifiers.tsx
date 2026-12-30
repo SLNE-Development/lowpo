@@ -1,42 +1,26 @@
 import { Menu } from '@base-ui/react/menu';
 import { ArrowDown, ArrowUp, Plus, TriangleAlert, X } from 'lucide-react';
-import type { ReactNode } from 'react';
 import { selectDocState, useApp } from '../app/store';
 import { meshStats } from '../core/mesh/polymesh';
 import { evaluateObject } from '../core/modifiers/evaluate';
+import { hasTarget } from '../core/modifiers/kinds';
 import { booleanOperations, modifierTypes, type Modifier, type Vec3 } from '../core/types';
 import { useT } from '../i18n';
 import { dispatch } from './actions';
-import { PickMenu, Segmented, Switch } from './controls';
+import { Segmented, Switch } from './controls';
 import { modifierIcons } from './labels';
 import { useLiveEdit } from './live';
 import { itemClass, popupClass } from './menu';
+import { axes, ModifierFields, Row, TargetRow, Toggle } from './modifierFields';
 import { useLengthUnit } from './numberFormat';
 import { ScrubField } from './ScrubField';
 import { Tip } from './Tip';
 
-const axes = [
-  { key: 'x', label: 'X', color: 'var(--axis-x)' },
-  { key: 'y', label: 'Y', color: 'var(--axis-y)' },
-  { key: 'z', label: 'Z', color: 'var(--axis-z)' },
-] as const;
-
 const iconButton =
   'flex size-6 shrink-0 items-center justify-center rounded text-dim hover:bg-raised hover:text-text disabled:pointer-events-none disabled:text-faint/50';
 
-function Row({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <div className="grid grid-cols-[calc(4.5rem*var(--font-scale))_minmax(0,1fr)] items-center gap-2">
-      <span className="truncate text-[calc(12px*var(--font-scale))] text-dim">{title}</span>
-      {children}
-    </div>
-  );
-}
-
 function Params({ objectId, modifier }: { objectId: string; modifier: Modifier }) {
   const live = useLiveEdit();
-  const order = useApp((s) => selectDocState(s).order);
-  const objects = useApp((s) => selectDocState(s).objects);
   const t = useT().modifiers;
   const lengthUnit = useLengthUnit();
   const params = (change: Record<string, unknown>) => ({ objectId, modifierId: modifier.id, ...change });
@@ -165,23 +149,16 @@ function Params({ objectId, modifier }: { objectId: string; modifier: Modifier }
         </>
       );
     }
-    case 'boolean': {
-      const options = order.filter((id) => id !== objectId).map((id) => ({ value: id, title: objects[id].name }));
+    case 'boolean':
       return (
         <>
           <Segmented label={t.operation} value={modifier.operation} options={booleanOperations.map((op) => ({ value: op, title: t.operations[op] }))} onChange={(operation) => update({ operation })} />
-          <Row title={t.target}>
-            <PickMenu
-              label={t.target}
-              value={modifier.targetId}
-              placeholder={options.length ? t.pickTarget : t.noTarget}
-              options={options}
-              onChange={(targetId) => update({ targetId })}
-            />
-          </Row>
+          <TargetRow objectId={objectId} value={modifier.targetId} update={update} />
+          <Toggle title={t.fields.openMeshes} checked={modifier.openMeshes === 'close'} onChange={(close) => update({ openMeshes: close ? 'close' : 'error' })} />
         </>
       );
-    }
+    default:
+      return <ModifierFields objectId={objectId} modifier={modifier} update={update} scrub={scrub} />;
   }
 }
 
@@ -189,8 +166,9 @@ function Card({ objectId, modifier, index, count, error: failure, editing }: { o
   const t = useT().modifiers;
   const title = t.names[modifier.type];
   const Icon = modifierIcons[modifier.type];
-  // A boolean without a target is unfinished rather than broken; its picker already asks for one.
-  const error = modifier.type === 'boolean' && !modifier.targetId ? undefined : failure;
+  // A modifier without its target or texture is unfinished rather than broken; its picker already asks for one.
+  const unfinished = (hasTarget(modifier) && !modifier.targetId) || (modifier.type === 'displace' && modifier.pattern === 'texture' && !modifier.textureId);
+  const error = unfinished ? undefined : failure;
   const ref = { objectId, modifierId: modifier.id };
   return (
     <li aria-label={title} className={`rounded-md bg-raised/45 ring-1 ring-inset ${error ? 'ring-danger/60' : 'ring-line'}`}>

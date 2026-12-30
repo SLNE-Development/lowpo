@@ -11,6 +11,7 @@ import { boundsInRegion, regionModes, regionSchema, REGION_HINT, whereMatcher, w
 import { syncGroup, upsertMesh } from '../agent/sync';
 import { objectsInGroup } from '../groups';
 import { initModifiers } from '../modifiers/evaluate';
+import { needsEngine } from '../modifiers/kinds';
 import { REFS_HINT, resolveGroupId, resolveObjectIds } from '../refs';
 import { newId, own } from '../state';
 import { roundVec3 } from '../transformMath';
@@ -24,7 +25,7 @@ const MESH_HINT =
 /** Settles boolean modifiers before reading evaluated meshes (see `settle` in sceneOps.ts). */
 async function settled(ctx: CommandContext): Promise<DocState> {
   const state = docState(ctx);
-  if (state.order.some((id) => state.objects[id].modifiers.some((m) => m.type === 'boolean' && m.enabled))) await initModifiers().catch(() => {});
+  if (state.order.some((id) => needsEngine(state.objects[id].modifiers))) await initModifiers().catch(() => {});
   return docState(ctx);
 }
 

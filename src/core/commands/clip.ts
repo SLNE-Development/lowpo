@@ -17,7 +17,7 @@ interface ClipList {
   readonly active: Animation;
 }
 
-function read(state: DocState): ClipList {
+export function read(state: DocState): ClipList {
   const current = state.animation ?? defaultAnimation();
   const active: Animation = current.clip ? current : { ...current, clip: { id: IMPLICIT_CLIP_ID, name: DEFAULT_CLIP_NAME } };
   const ordered = orderedClips({ animation: current, clips: state.clips });
@@ -26,7 +26,7 @@ function read(state: DocState): ClipList {
 }
 
 /** The state with these clips (in this order) and this one active; `clips` is absent for a single clip. */
-function write(state: DocState, clips: readonly Animation[], active: Animation): DocState {
+export function write(state: DocState, clips: readonly Animation[], active: Animation): DocState {
   const { clips: _old, ...rest } = state;
   const activeId = active.clip!.id;
   const others = Object.fromEntries(clips.filter((c) => c.clip!.id !== activeId).map((c) => [c.clip!.id, c]));

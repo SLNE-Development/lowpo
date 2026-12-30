@@ -6,6 +6,7 @@ import { concatMeshes } from './attributes';
 import { deviation, surfaceOf } from './nearest';
 import { faceNormal } from './polymesh';
 import { createPrimitive } from './primitives';
+import { remesh } from './remesh';
 import { edgeFaces } from './topology';
 
 /** A wavy grid of n x n quads over 0..1 with UVs. */
@@ -208,6 +209,36 @@ describe('stubborn meshes', () => {
     expect(a + b + c).toBeGreaterThan(1100);
     expect(c).toBeLessThan(b);
     expect(Math.min(a, b, c)).toBeGreaterThan(50);
+  });
+});
+
+describe('vertex colours', () => {
+  const n = 24;
+  const plain = grid(n);
+  /** Red gets stronger along x; the half behind z = -0.5 is blue on top of that. */
+  const at = (x: number, blue: boolean) => [x, 0, blue ? 1 : 0, 1];
+  const mesh: PolyMesh = { ...plain, uvs: undefined, colors: plain.faces.map((face, f) => face.flatMap((v) => at(plain.positions[v * 3], f >= (n * n) / 2))) };
+  const check = (result: PolyMesh, off: number) =>
+    result.faces.forEach((face, f) => {
+      const blue = result.colors![f][2] > 0.5;
+      const depth = face.reduce((s, v) => s + result.positions[v * 3 + 2], 0) / face.length;
+      if (Math.abs(depth + 0.5) > off) expect(blue).toBe(depth < -0.5);
+      face.forEach((v, i) => {
+        expect(result.colors![f][i * 4 + 2]).toBe(blue ? 1 : 0);
+        expect(Math.abs(result.colors![f][i * 4] - result.positions[v * 3])).toBeLessThan(0.02 + off);
+      });
+    });
+
+  it('keep their borders and gradients when triangles go', () => {
+    const { mesh: result } = decimate(mesh, { triangles: 60 });
+    expect(triangleCount(result)).toBeLessThanOrEqual(60);
+    check(result, 1e-6);
+  });
+
+  it('are taken over by a remesh', () => {
+    const { mesh: result } = remesh(mesh, { faces: 'triangles', size: 0.05, sharpAngle: 30, smooth: 3 });
+    expect(result.colors).toHaveLength(result.faces.length);
+    check(result, 0.05);
   });
 });
 

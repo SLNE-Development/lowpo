@@ -35,7 +35,7 @@ import type { AppState, Armature, Culling, DocState, InstanceSet, PolyMesh, Scen
 import { armatureMarker } from './bones';
 import { addFaceMaterialGroups, addPartGroups,createInstancedMesh, instanceLocalBox, selectionTint, tintInstances, updateInstances, worldBoxOf } from './instancing';
 import { EditView, selectedVertices, type EditMaterials } from './editMesh';
-import { emptyMarker } from './empties';
+import { curveMarker, emptyMarker } from './empties';
 import { DEFAULT_SPHERE, fitClipPlanes } from './framing';
 import { tangentsOverride } from './devFlags';
 import { geometryKey, type GeometryStore, type MeshGeometry } from './geometry';
@@ -216,9 +216,9 @@ export function selectionBox(view: EditView, edit: NonNullable<DocState['edit']>
 /** What is drawn for an armature without bones, so that it can still be seen and picked. */
 const NO_BONES = { display: 'axes', size: 0.1 } as const;
 
-/** What is drawn for an object: its mesh after modifiers and, if it is bound to an armature, in the pose (the CPU deformation, core/rig/skinning.ts), or the marker of an empty or an armature. */
+/** What is drawn for an object: its mesh after modifiers and, if it is bound to an armature, in the pose (the CPU deformation, core/rig/skinning.ts), or the marker of an empty, an armature or a path. */
 const shownMesh = (state: DocState, obj: SceneObject): PolyMesh =>
-  obj.empty ? emptyMarker(obj.empty) : obj.armature ? (obj.armature.bones.length > 0 ? armatureMarker(obj.armature) : emptyMarker(NO_BONES)) : posedMesh(state, obj.id);
+  obj.empty ? emptyMarker(obj.empty) : obj.armature ? (obj.armature.bones.length > 0 ? armatureMarker(obj.armature) : emptyMarker(NO_BONES)) : obj.curve && isMarker(obj) ? curveMarker(obj.curve) : posedMesh(state, obj.id);
 
 /**
  * Draws blended surfaces far to near, by the centre of each mesh's world box (three would go by the origin of
@@ -319,7 +319,7 @@ export class DocScene {
       if (faces) addFaceGroups(entry.geometry);
       // Assets with several parts show one material per part (core/assets; viewport/instancing.ts).
       const parts = faces ? null : this.partMaterials(app, state, obj, entry, highlight);
-      const surface = faces ?? parts ?? looks.surfaces.pick(app, state, obj, entry.geometry.hasUvs);
+      const surface = faces ?? parts ?? looks.surfaces.pick(app, state, obj, entry.geometry.hasUvs, entry.geometry.mesh.colors !== undefined);
       // Instance sets draw with one instanced mesh.
       if (obj.instances) this.syncInstances(entry, obj.instances);
       this.applyLook(entry, app.shading, highlight, edit !== null, surface);
@@ -451,7 +451,7 @@ export class DocScene {
     if (!obj.asset && entry.geometry.mesh.faceMaterials) {
       if (app.shading !== 'material' || app.workspace === 'uv') return null;
       return addFaceMaterialGroups(entry.geometry).map(
-        (id) => this.looks.surfaces.pick(app, state, { ...obj, materialId: id !== null && state.materials[id] ? id : obj.materialId }, entry.geometry.hasUvs) ?? this.looks.clay[highlight],
+        (id) => this.looks.surfaces.pick(app, state, { ...obj, materialId: id !== null && state.materials[id] ? id : obj.materialId }, entry.geometry.hasUvs, entry.geometry.mesh.colors !== undefined) ?? this.looks.clay[highlight],
       );
     }
     const asset = obj.asset ? state.assets?.[obj.asset.id] : undefined;
@@ -460,7 +460,7 @@ export class DocScene {
     if (app.shading !== 'material' || app.workspace === 'uv') return null;
     return asset.parts.map((part) => {
       const materialId = partMaterial(part, obj.asset?.overrides);
-      return this.looks.surfaces.pick(app, state, { ...obj, materialId }, entry.geometry.hasUvs) ?? this.looks.clay[highlight];
+      return this.looks.surfaces.pick(app, state, { ...obj, materialId }, entry.geometry.hasUvs, entry.geometry.mesh.colors !== undefined) ?? this.looks.clay[highlight];
     });
   }
 

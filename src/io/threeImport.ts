@@ -25,6 +25,14 @@ function plain(attribute: Attribute | undefined, size: number): ArrayLike<number
   return out;
 }
 
+/** Vertex colours (three keeps them linear) as r, g, b, a; a file may leave the alpha out. */
+function vertexColors(attribute: Attribute | undefined): Float32Array | null {
+  if (!attribute || attribute.itemSize < 3) return null;
+  const out = new Float32Array(attribute.count * 4);
+  for (let i = 0; i < attribute.count; i++) out.set([attribute.getX(i), attribute.getY(i), attribute.getZ(i), attribute.itemSize > 3 ? attribute.getW(i) : 1], i * 4);
+  return out;
+}
+
 const IDENTITY: Transform = { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] };
 
 /**
@@ -71,6 +79,8 @@ export interface TreeOptions {
   edgeMarks?(node: Mesh): unknown;
   /** The auto smooth angle and weighting the file notes for a mesh (`extras.lowpo.shading`), as read: untrusted. */
   shading?(node: Mesh): unknown;
+  /** The node a mesh is only a piece of (GLTFLoader makes a node per primitive), or null if it stands for itself. */
+  pieceOf?(node: Mesh): Object3D | null;
   /** The weights of a mesh that a skeleton deforms, by vertex of its geometry; undefined for any other mesh. */
   skin?(node: Mesh): { armatureKey: string; bones: string[]; vertices: number[][] } | undefined;
 }
@@ -152,6 +162,7 @@ export function convertTree(root: Object3D, options: TreeOptions, walk?: (tree: 
   // Meshes that share a geometry and need no baking share the converted mesh.
   const shared = new Map<BufferGeometry, { mesh: PolyMesh; smooth: boolean }>();
 
+  const partOf = new Map<Object3D, number>();
   const placeOf = (node: Mesh) => {
     const transform = decomposeMatrix(node.matrixWorld);
     return transform ? { transform, bake: null } : { transform: IDENTITY, bake: node.matrixWorld };
@@ -162,6 +173,7 @@ export function convertTree(root: Object3D, options: TreeOptions, walk?: (tree: 
     const positions = plain(geometry.attributes.position, 3)!;
     const indices = geometry.index ? geometry.index.array : null;
     const uvs = plain(geometry.attributes.uv, 2);
+    const colors = vertexColors(geometry.attributes.color);
     const materials = Array.isArray(node.material) ? node.material : [node.material];
     // Several materials: one object per material, from the geometry's groups.
     const byMaterial = new Map<number, { start: number; count: number }[]>();
@@ -173,7 +185,10 @@ export function convertTree(root: Object3D, options: TreeOptions, walk?: (tree: 
       }
     }
     const name = nameOf(node);
-    const note = readShadingNote(options.shading?.(node));
+    const whole = options.pieceOf?.(node) ?? node;
+    if (!partOf.has(whole)) partOf.set(whole, partOf.size);
+    const part = { part: partOf.get(whole)!, ...(whole !== node && !walk ? { partGroup: true as const } : {}) };
+    const note =readShadingNote(options.shading?.(node));
     const smooth = () => looksSmooth(plain(geometry.attributes.normal, 3), indices, positions.length / 3);
     const skin = options.skin?.(node);
     const morphs = readMorphs(node, positions);
@@ -195,13 +210,13 @@ export function convertTree(root: Object3D, options: TreeOptions, walk?: (tree: 
     };
     const push = (mesh: PolyMesh, isSmooth: boolean, material: ThreeMaterial | undefined) => {
       if (mesh.faces.length === 0) return;
-      objects.push({ name, mesh, transform, smooth: isSmooth || note !== null, ...(note ?? {}), material: material ? options.material(material) : null, group, ...(skin ? { skinKey: skin.armatureKey } : {}) });
+      objects.push({ name, mesh, transform, smooth: isSmooth || note !== null, ...(note ?? {}), material: material ? options.material(material) : null, group, ...part, ...(skin ? { skinKey: skin.armatureKey } : {}) });
     };
 
     if (byMaterial.size <= 1) {
       let converted = bake || skin || morphs ? undefined : shared.get(geometry);
       if (!converted) {
-        const input = { positions, indices, uvs, flipV: options.flipV, matrix: bake?.elements ?? null, weldKey };
+        const input = { positions, indices, uvs, colors, flipV: options.flipV, matrix: bake?.elements ?? null, weldKey };
         let result: ReturnType<typeof soupToPolyMesh> | null = null;
         const noted = options.polygons?.(node);
         if (noted !== undefined && noted !== null) {
@@ -236,7 +251,7 @@ export function convertTree(root: Object3D, options: TreeOptions, walk?: (tree: 
       for (const { start, count: length } of ranges) {
         for (let i = start; i < start + length; i++) joined.push(indices ? indices[i] : i);
       }
-      const result = soupToPolyMesh({ positions, indices: joined, uvs, flipV: options.flipV, matrix: bake?.elements ?? null, weldKey });
+      const result = soupToPolyMesh({ positions, indices: joined, uvs, colors, flipV: options.flipV, matrix: bake?.elements ?? null, weldKey });
       dropped += result.dropped;
       push(weighted(result), isSmooth, materials[materialIndex]);
     }

@@ -49,6 +49,32 @@ export async function composeSheet(request: ComposeRequest): Promise<string> {
       const row = request.labelHeight / lines.length;
       lines.forEach((line, i) => context.fillText(fit(context, line, tile.tile.width - 12), tile.tile.x + 6, tile.tile.y + row * (i + 0.5)));
     }
+    if (tile.lines?.length) {
+      context.save();
+      context.beginPath();
+      context.rect(tile.image.x, tile.image.y, tile.image.width, tile.image.height);
+      context.clip();
+      context.lineJoin = 'round';
+      context.lineCap = 'round';
+      // First a dark edge under all lines, so that they show on any ground.
+      for (const edge of [true, false]) {
+        for (const line of tile.lines) {
+          const width = line.width ?? 2;
+          context.strokeStyle = edge ? PLATE : line.color;
+          context.fillStyle = context.strokeStyle;
+          context.lineWidth = edge ? width + 2 : width;
+          context.beginPath();
+          line.points.forEach(([x, y], i) => (i === 0 ? context.moveTo(x, y) : context.lineTo(x, y)));
+          context.stroke();
+          for (const [x, y] of line.dots ?? []) {
+            context.beginPath();
+            context.arc(x, y, width * 1.8 + (edge ? 1 : 0), 0, Math.PI * 2);
+            context.fill();
+          }
+        }
+      }
+      context.restore();
+    }
     if (tile.annotations?.length) {
       context.save();
       context.beginPath();

@@ -27,6 +27,7 @@ import { describeBounds, objectWorldBounds, worldBounds } from '../bounds';
 import { EVALUATE_FILTER_HINT, evaluateFilter, evaluateFilterParams } from '../agent/evaluateFilter';
 import { objectsInGroup } from '../groups';
 import { initModifiers } from '../modifiers/evaluate';
+import { needsEngine } from '../modifiers/kinds';
 import { instanceVisibility, withAnimatedInstanceSets } from '../instances/report';
 import { layersOf, localOf, parentInfo, parentOf } from '../hierarchy';
 import { everyFrame, everyFrameNote, keyPose, reportedEnds, writeMotion } from '../parentKeys';
@@ -85,7 +86,7 @@ export function targets(state: DocState, ids: readonly string[] | undefined, gro
 async function settle(ctx: CommandContext, pick: (state: DocState) => string[]): Promise<{ state: DocState; ids: string[] }> {
   const state = docState(ctx);
   const ids = pick(state);
-  if (!ids.some((id) => state.objects[id].modifiers.some((m) => m.type === 'boolean' && m.enabled))) return { state, ids };
+  if (!ids.some((id) => needsEngine(state.objects[id].modifiers))) return { state, ids };
   await initModifiers().catch(() => {});
   const now = docState(ctx);
   return { state: now, ids: pick(now) };

@@ -1302,4 +1302,5 @@ export const exemptFields: Readonly<Record<string, string>> = {
   customThemes: 'content, made and edited on the themes page; kept by every reset',
   cameraAngles: 'content, saved from the viewport; kept by every reset',
   displayPresets: 'content, saved in the display work area; kept by every reset',
+  generatorFiles: 'files of this machine, registered with generator.register and shown in the asset generator panel',
 };

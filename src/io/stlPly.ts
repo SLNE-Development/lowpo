@@ -1,5 +1,6 @@
 // Binary STL and PLY writers. Both formats hold one mesh without transforms, so everything is written
 // in world space, triangulated.
+import { linearToSrgb } from '../core/mesh/cornerColors';
 import { triangulate } from '../core/mesh/polymesh';
 import { indexedTriangles, worldMesh, type ExportItem } from './scene';
 
@@ -25,11 +26,13 @@ export function writeStl(items: readonly ExportItem[]): Uint8Array<ArrayBuffer> 
 
 /**
  * Binary little-endian PLY with per-vertex normals and, if any object has UVs, texture coordinates
- * (properties s and t, v up; objects without UVs get 0 0). Vertices are split where normals or UVs differ.
+ * (properties s and t, v up; objects without UVs get 0 0), and if any has vertex colours, 8-bit sRGB
+ * red, green, blue, alpha (objects without them are white). Vertices are split where any of these differ.
  */
 export function writePly(items: readonly ExportItem[]): Uint8Array<ArrayBuffer> {
   const meshes = items.map((item) => indexedTriangles(worldMesh(item), item.shading));
   const withUvs = meshes.some((m) => m.uvs);
+  const withColors = meshes.some((m) => m.colors);
   const vertexCount = meshes.reduce((sum, m) => sum + m.positions.length / 3, 0);
   const faceCount = meshes.reduce((sum, m) => sum + m.indices.length / 3, 0);
   const header = [
@@ -44,13 +47,15 @@ export function writePly(items: readonly ExportItem[]): Uint8Array<ArrayBuffer> 
     'property float ny',
     'property float nz',
     ...(withUvs ? ['property float s', 'property float t'] : []),
+    ...(withColors ? ['property uchar red', 'property uchar green', 'property uchar blue', 'property uchar alpha'] : []),
     `element face ${faceCount}`,
     'property list uchar uint vertex_indices',
     'end_header',
     '',
   ].join('\n');
   const headerBytes = new TextEncoder().encode(header);
-  const stride = withUvs ? 32 : 24;
+  const colorAt = withUvs ? 32 : 24;
+  const stride = colorAt + (withColors ? 4 : 0);
   const out = new Uint8Array(headerBytes.length + vertexCount * stride + faceCount * 13);
   out.set(headerBytes);
   const view = new DataView(out.buffer);
@@ -62,6 +67,12 @@ export function writePly(items: readonly ExportItem[]): Uint8Array<ArrayBuffer> 
       if (withUvs && m.uvs) {
         view.setFloat32(at + 24, m.uvs[i * 2], true);
         view.setFloat32(at + 28, m.uvs[i * 2 + 1], true);
+      }
+      if (withColors) {
+        for (let k = 0; k < 4; k++) {
+          const value = m.colors ? m.colors[i * 4 + k] : 1;
+          view.setUint8(at + colorAt + k, Math.round((k < 3 ? linearToSrgb(value) : value) * 255));
+        }
       }
       at += stride;
     }

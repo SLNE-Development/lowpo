@@ -10,6 +10,7 @@ import { aerialShots, chunk, fitContactSheet, gridContactSheet, groupShots, MAX_
 import type { AgentToolsService, ComposeTile, SheetAnnotation } from '../agent/service';
 import { objectsInGroup } from '../groups';
 import { initModifiers } from '../modifiers/evaluate';
+import { needsEngine } from '../modifiers/kinds';
 import { pictureCamera } from '../playhead';
 import { REFS_HINT, resolveGroupId, resolveObjectIds } from '../refs';
 import { activeDoc } from '../state';
@@ -35,7 +36,7 @@ function viewDoc(ctx: CommandContext): ViewDocument {
 
 async function settledState(ctx: CommandContext): Promise<DocState> {
   const state = activeDoc(ctx.get()).state;
-  if (state.order.some((id) => state.objects[id].modifiers.some((m) => m.type === 'boolean' && m.enabled))) await initModifiers().catch(() => {});
+  if (state.order.some((id) => needsEngine(state.objects[id].modifiers))) await initModifiers().catch(() => {});
   return activeDoc(ctx.get()).state;
 }
 

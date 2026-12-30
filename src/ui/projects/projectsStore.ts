@@ -284,7 +284,7 @@ export async function openEntry(path: string): Promise<void> {
       case 'mesh': {
         const format = extensionOf(name);
         const base64 = await projectsApi.readBinary(project.id, path);
-        const result = (await execute('import.file', { format, name, base64 })) as { objects: unknown[] };
+        const result = (await execute('import.file', { format, name, base64, path: file })) as { objects: unknown[] };
         notifySuccess(t.files.imported, t.files.importedObjects(result.objects.length));
         return;
       }

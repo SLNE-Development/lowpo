@@ -3,6 +3,7 @@
 import { resolveGroupId } from '../refs';
 import { newId } from '../state';
 import { keepData } from '../mesh/attributes';
+import { withTarget } from '../modifiers/kinds';
 import type { DocState, SceneObject } from '../types';
 import { objectHash } from './hash';
 import { objectOfSpec, refResolver, replacedBySpec, resolveSpec, specHash, type MeshSpec } from './meshes';
@@ -34,11 +35,10 @@ function removeObjects(state: DocState, ids: ReadonlySet<string>): DocState {
   if (ids.size === 0) return state;
   const objects = { ...state.objects };
   for (const id of ids) delete objects[id];
-  // Boolean modifiers pointing at a removed object become no-ops, as when deleting by hand.
+  // Modifiers pointing at a removed object become no-ops, as when deleting by hand.
   for (const [id, obj] of Object.entries(objects)) {
-    if (obj.modifiers.some((m) => m.type === 'boolean' && m.targetId !== null && ids.has(m.targetId))) {
-      objects[id] = { ...obj, modifiers: obj.modifiers.map((m) => (m.type === 'boolean' && m.targetId !== null && ids.has(m.targetId) ? { ...m, targetId: null } : m)) };
-    }
+    const modifiers = obj.modifiers.map((m) => withTarget(m, (target) => (ids.has(target) ? null : target)));
+    if (modifiers.some((m, i) => m !== obj.modifiers[i])) objects[id] = { ...obj, modifiers };
   }
   const selection = state.selection.filter((id) => !ids.has(id));
   return {

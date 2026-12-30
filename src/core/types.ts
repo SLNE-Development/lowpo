@@ -28,6 +28,11 @@ export interface PolyMesh {
    * (length = 2 * faces[f].length), v pointing up. Absent = the mesh has not been unwrapped.
    */
   readonly uvs?: readonly (readonly number[])[];
+  /**
+   * Optional vertex colours per face corner (core/mesh/cornerColors.ts): r, g, b, a for every corner of `faces[f]`, linear,
+   * 0..1. They multiply the material's base colour. Absent = white.
+   */
+  readonly colors?: readonly (readonly number[])[];
   /** Marked edges: [low, high] vertex pairs, sorted and unique; absent when there are none. */
   readonly seams?: readonly Edge[];
   readonly sharp?: readonly Edge[];
@@ -38,12 +43,18 @@ export interface PolyMesh {
    * own material. Absent = every face shows the object's material. Never on asset meshes (assets have parts).
    */
   readonly faceMaterials?: readonly (string | null)[];
+  /** Named face selections (core/mesh/faceSelect.ts), carried through edits. Absent = none were saved. */
+  readonly selections?: FaceSelections;
   /**
    * Fixed normals per face corner (3 numbers each) of a smooth mesh. Only on meshes derived for drawing or exporting
-   * (one material's part of an object must keep the normals of the whole); never stored in a document.
+   * (one material's part of an object must keep the normals of the whole; the weighted normals modifier); never stored
+   * in a document.
    */
   readonly normals?: readonly (readonly number[])[];
 }
+
+/** Named face selections: name -> face indices, ascending. */
+export type FaceSelections = Readonly<Record<string, readonly number[]>>;
 
 /**
  * Skin weights of a mesh: `bones` are bone ids of an armature, `vertices[v]` = [index into `bones`, weight, ...]: 0 to 4
@@ -83,6 +94,15 @@ export interface Texture {
    * played in order. Written as the texture's `.png.mcmeta` on export.
    */
   readonly animation?: TextureAnimation;
+  /** Named areas of a trim sheet or atlas (uv.trim_*), in the order they were defined. */
+  readonly regions?: readonly TextureRegion[];
+}
+
+/** A named rectangle of a texture. */
+export interface TextureRegion {
+  readonly name: string;
+  /** Pixels from the TOP left corner of the image: x, y, width, height. */
+  readonly rect: readonly [number, number, number, number];
 }
 
 /** Playback of a flipbook texture, as Minecraft's `.mcmeta` "animation" section. */
@@ -148,8 +168,38 @@ export interface Transform {
 /** An undirected edge as a vertex index pair with a < b. */
 export type Edge = readonly [number, number];
 
-export const modifierTypes = ['mirror', 'subdivision', 'array', 'boolean'] as const;
+export const modifierTypes = [
+  'mirror',
+  'subdivision',
+  'array',
+  'boolean',
+  'bevel',
+  'solidify',
+  'deform',
+  'shrinkwrap',
+  'lattice',
+  'displace',
+  'curve',
+  'weld',
+  'weighted_normals',
+] as const;
 export type ModifierType = (typeof modifierTypes)[number];
+
+export const solidifySides = ['in', 'out', 'both'] as const;
+export const deformations = ['bend', 'twist', 'taper'] as const;
+export const deformEnds = ['start', 'center', 'end'] as const;
+export const projections = ['nearest', 'normal', 'direction'] as const;
+export const latticeInterpolations = ['smooth', 'linear'] as const;
+export const displacePatterns = ['noise', 'texture'] as const;
+export const displaceDirections = ['normal', 'x', 'y', 'z'] as const;
+export const forwardAxes = ['x', '-x', 'z', '-z'] as const;
+export type AxisName = 'x' | 'y' | 'z';
+
+/** A moved control point of a lattice: `at` = its indices along x, y and z. */
+export interface LatticeHandle {
+  readonly at: Vec3;
+  readonly offset: Vec3;
+}
 
 export const booleanOperations = ['union', 'difference', 'intersect'] as const;
 export type BooleanOperation = (typeof booleanOperations)[number];
@@ -190,7 +240,100 @@ export type Modifier =
       readonly operation: BooleanOperation;
       /** The other object; null (or a missing object) makes the modifier a no-op. */
       readonly targetId: string | null;
+      /** 'close': open meshes are closed for the operation; the lids are taken off the object again. Absent = 'error'. */
+      readonly openMeshes?: 'error' | 'close';
+    })
+  | (ModifierBase & {
+      readonly type: 'bevel';
+      readonly width: number;
+      readonly segments: number;
+      /** Only edges whose faces meet at a sharper angle than this (degrees). */
+      readonly angle: number;
+    })
+  | (ModifierBase & {
+      readonly type: 'solidify';
+      readonly thickness: number;
+      readonly side: (typeof solidifySides)[number];
+      /** Close the gap along open edges. */
+      readonly rim: boolean;
+    })
+  | (ModifierBase & {
+      readonly type: 'deform';
+      readonly deformation: (typeof deformations)[number];
+      /** The local axis the shape is bent, twisted or tapered along. */
+      readonly axis: AxisName;
+      /** Bend: the axis it leans towards; null = x (y when `axis` is x). */
+      readonly toward: AxisName | null;
+      /** Bend and twist: degrees over the whole range. */
+      readonly angle: number;
+      /** Taper: the scale at the end that is not fixed. */
+      readonly factor: number;
+      /** The part of the bounding box along `axis` that is deformed, 0..1. */
+      readonly range: readonly [number, number];
+      /** Where the shape stays as it is. */
+      readonly fixed: (typeof deformEnds)[number];
+    })
+  | (ModifierBase & {
+      readonly type: 'shrinkwrap';
+      readonly targetId: string | null;
+      /** World meters between the surface and the mesh. */
+      readonly distance: number;
+      readonly projection: (typeof projections)[number];
+      /** Direction of the projection 'direction', along the axes of the object. */
+      readonly direction: Vec3;
+      /** 'direction': the shape keeps its depth instead of being pressed flat onto the surface. */
+      readonly keepDepth: boolean;
+      /** Vertices farther from the surface than this (world meters) stay; null = no limit. */
+      readonly maxDistance: number | null;
+      /** Only the vertices of this named selection; null = all. */
+      readonly selection: string | null;
+    })
+  | (ModifierBase & {
+      readonly type: 'lattice';
+      /** Control points along x, y and z. */
+      readonly divisions: Vec3;
+      readonly handles: readonly LatticeHandle[];
+      readonly interpolation: (typeof latticeInterpolations)[number];
+      /** The box the lattice fills (local); null = the bounding box of the mesh. */
+      readonly box: { readonly min: Vec3; readonly max: Vec3 } | null;
+    })
+  | (ModifierBase & {
+      readonly type: 'displace';
+      readonly pattern: (typeof displacePatterns)[number];
+      readonly strength: number;
+      /** The value (0..1) that does not move anything. */
+      readonly midlevel: number;
+      readonly along: (typeof displaceDirections)[number];
+      /** Size of the noise features per axis, local units. A negative size mirrors the noise. */
+      readonly noiseSize: Vec3;
+      readonly octaves: number;
+      readonly seed: number;
+      readonly textureId: string | null;
+      readonly selection: string | null;
+    })
+  | (ModifierBase & {
+      readonly type: 'curve';
+      /** Local points the copies are lined up along. */
+      readonly points: readonly Vec3[];
+      readonly closed: boolean;
+      /** A rounded path through the points instead of straight lines. */
+      readonly rounded: boolean;
+      readonly count: number;
+      /** Distance between copies along the path; null = `count` copies spread evenly. */
+      readonly spacing: number | null;
+      /** Turn the copies along the path. */
+      readonly align: boolean;
+      /** The local axis that points along the path with `align`. */
+      readonly forward: (typeof forwardAxes)[number];
+    })
+  | (ModifierBase & { readonly type: 'weld'; readonly mergeDistance: number })
+  | (ModifierBase & {
+      readonly type: 'weighted_normals';
+      /** Faces meeting at a sharper angle (degrees) keep their own normals. */
+      readonly angle: number;
     });
+
+export type ModifierOf<T extends ModifierType> = Extract<Modifier, { type: T }>;
 
 export interface SceneObject {
   readonly id: string;
@@ -243,10 +386,58 @@ export interface SceneObject {
   readonly empty?: EmptyDisplay;
   /** Present on armatures (core/rig): objects without geometry (`mesh` has no faces) that hold bones. Free documents only. */
   readonly armature?: Armature;
+  /**
+   * Present on curve objects (core/curve.ts): `mesh` is derived from it, or has no faces when the curve is only a path.
+   * Editing the mesh by other means drops the curve. Free documents only, never on empties, armatures or placed assets.
+   */
+  readonly curve?: Curve;
   /** Meshes bound to an armature: its deformation is applied after all modifiers (core/rig/skinning.ts). Dropped when the armature object is gone. */
   readonly skin?: { readonly armatureId: string; readonly enabled?: boolean };
   /** Only with `parentId`, an armature: the bone (id) this object is attached to. Dropped when the parent or the bone is gone. */
   readonly parentBone?: string;
+}
+
+export const curveKinds = ['bezier', 'spline', 'poly'] as const;
+
+/** A control point of a curve, in the object's own space. */
+export interface CurvePoint {
+  readonly position: Vec3;
+  /** Bézier handles as offsets from the point; absent = smooth, from the neighbouring points. */
+  readonly in?: Vec3;
+  readonly out?: Vec3;
+  /** Size of the surface here, default 1. */
+  readonly scale?: number;
+  /** Turn of the profile about the curve in degrees, default 0. */
+  readonly tilt?: number;
+}
+
+/** What is built along a curve. */
+export type CurveSurface = (
+  | { readonly type: 'tube'; readonly radius: number; readonly segments: number }
+  | {
+      readonly type: 'profile';
+      /** Filled outlines ([x, y] in meters, x right and y up seen along the curve) ... */
+      readonly shapes?: readonly { readonly outer: readonly (readonly [number, number])[]; readonly holes: readonly (readonly (readonly [number, number])[])[] }[];
+      /** ... or an open line that gives a sheet. */
+      readonly line?: readonly (readonly [number, number])[];
+    }
+) & {
+  /** false = the ends stay open. */
+  readonly caps?: false;
+  /** Texture coordinates of the surface, default 'meters'. */
+  readonly uv?: 'meters' | 'unit' | 'none';
+};
+
+/** An editable curve (core/curve.ts). */
+export interface Curve {
+  /** bezier: with handles; spline: smooth through all points; poly: straight pieces. */
+  readonly kind: (typeof curveKinds)[number];
+  readonly points: readonly CurvePoint[];
+  readonly closed: boolean;
+  /** Pieces per segment between two points. */
+  readonly resolution: number;
+  /** Absent = only a path, without faces. */
+  readonly surface?: CurveSurface;
 }
 
 /** The bones of an armature object and its static pose. */
@@ -257,6 +448,25 @@ export interface Armature {
   readonly pose?: Readonly<Record<string, BonePose>>;
   /** The bone (id) whose horizontal movement is the root motion of a clip with `rootMotion: 'remove'` (a bone without a parent bone). */
   readonly rootBone?: string;
+  /** Saved poses (core/rig/poseLibrary.ts), names unique; absent = none. */
+  readonly poses?: readonly SavedPose[];
+}
+
+/** A pose kept in the document: offsets from rest by bone id, only of the bones it is about (an empty offset = that bone at rest). */
+export interface SavedPose {
+  readonly name: string;
+  readonly tags?: readonly string[];
+  readonly bones: Readonly<Record<string, BonePose>>;
+}
+
+/**
+ * How far a bone may turn away from its rest pose, [lowest, highest] degrees per axis of its own frame: `x` and `z` are the
+ * swing of the bone, `y` the twist about its length (core/rig/limits.ts). An axis that is not named is free.
+ */
+export interface BoneLimits {
+  readonly x?: readonly [number, number];
+  readonly y?: readonly [number, number];
+  readonly z?: readonly [number, number];
 }
 
 /** One bone: its rest pose is a place and a turn in ARMATURE space, the bone points along its local +Y. */
@@ -276,6 +486,8 @@ export interface Bone {
   readonly connected?: boolean;
   /** false = the bone moves nothing (a control or helper bone). Absent = true. */
   readonly deform?: boolean;
+  /** Joint limits; absent = the bone turns freely. Kept by inverse kinematics and checked by pose.check_limits; other commands may go beyond. */
+  readonly limits?: BoneLimits;
 }
 
 /** A pose as offsets from the rest pose, in the bone's own frame: position (m), rotation (Euler XYZ degrees) and scale. */
@@ -902,6 +1114,10 @@ export interface ImportedScene {
     material: number | null;
     /** Index into `groups`, or null at top level. */
     group: number | null;
+    /** Only inside the readers (io/mergeParts.ts): pieces of one mesh of the file, split by material, have the same number. */
+    part?: number;
+    /** With `part`: `group` only stands for the node that holds the pieces. */
+    partGroup?: true;
     /** Default: visible. */
     visible?: boolean;
     /** Default: none. A boolean modifier's `targetId` names the `key` of another object in `objects`. */
@@ -917,6 +1133,8 @@ export interface ImportedScene {
     empty?: EmptyDisplay;
     /** An armature: kept although it has no faces. Its bones have the ids that `mesh.weights` of the objects bound to it use. */
     armature?: Armature;
+    /** The curve `mesh` was made from; one without a surface is kept although it has no faces. */
+    curve?: Curve;
     /** `key` of the armature object that deforms this mesh (`mesh.weights` names the bones of that armature); dropped if it is not part of the scene. */
     skinKey?: string;
     meta?: Readonly<Record<string, MetaValue>>;
@@ -961,9 +1179,14 @@ export const importHierarchies = ['auto', 'objects', 'groups'] as const;
 export type ImportHierarchy = (typeof importHierarchies)[number];
 
 /** Implemented by src/io, registered at startup. */
+/** What a mesh with several materials becomes: an object per material (`split`), or one object with materials per face (`faces`). */
+export const importMaterials = ['split', 'faces'] as const;
+export type ImportMaterials = (typeof importMaterials)[number];
+
 export interface ImportService {
   /** Parses a file. Throws an Error with a clear English message if it cannot be read. */
-  import(file: { format: Exclude<ImportFormat, 'lowpo'>; name: string; base64?: string; text?: string; hierarchy?: ImportHierarchy }): Promise<ImportedScene>;
+  /** `files`: what lies next to an .obj (core/mtl.ts); without its .mtl the materials come in by name only. */
+  import(file: { format: Exclude<ImportFormat, 'lowpo'>; name: string; base64?: string; text?: string; hierarchy?: ImportHierarchy; materials?: ImportMaterials; files?: readonly { name: string; base64: string }[] }): Promise<ImportedScene>;
 }
 
 /** One point of a brush stroke: texture coordinates (v up, 0..1) and optional pen pressure (0..1, default 1). */
@@ -1010,6 +1233,10 @@ export interface ImagingService {
   mergeDown(width: number, height: number, lower: PaintLayer, upper: PaintLayer): Promise<string>;
   /** True if every pixel of the texture inside the rectangle (texture pixels, y down) is fully transparent. */
   regionTransparent?(texture: Texture, rect: { x: number; y: number; width: number; height: number }): Promise<boolean>;
+  /** The texture's image as RGBA pixels, row 0 at the top (shared with a cache: read only). */
+  pixels?(texture: Texture): Promise<{ width: number; height: number; pixels: Uint8ClampedArray<ArrayBuffer> }>;
+  /** A PNG (base64) of RGBA pixels. The pixels must not be changed afterwards. */
+  encode?(pixels: Uint8ClampedArray<ArrayBuffer>, width: number, height: number): Promise<string>;
   /** Tangent-space normal map (OpenGL convention) from the image's luminance as height. */
   normalFromHeight(texture: Texture, strength: number, invert: boolean): Promise<string>;
   /**

@@ -1,8 +1,10 @@
 // The baking loop: plain typed arrays in, pixels out. DOM-free, so it runs in a worker and in tests.
 import { Bvh } from './bvh';
 import { dilate } from './dilate';
+import { findSource, type SourceHit } from './find';
 import { rasterizeTriangle } from './raster';
-import { cosineDirection, hammersley, hash32 } from './sampling';
+import { openness } from './occlusion';
+import { hammersley } from './sampling';
 import { FLAT_NORMAL, tangentFrame, toByte, toTangentSpace } from './tangent';
 
 /** Texels the charts are extended by into empty space. */
@@ -178,10 +180,7 @@ function normalShader(job: NormalJob, bvh: Bvh): Shader {
   const sourceNormals = job.scene.normals;
   const sourcePositions = job.scene.positions;
   const maxDistance = job.maxDistance;
-  // A source lying exactly on the target must be found by one of the two rays.
-  const tMin = -1e-7 * maxDistance;
-  // Far enough to leave the surface a ray starts on.
-  const skip = 1e-5 * maxDistance;
+  const hit: SourceHit = { triangle: -1, u: 0, v: 0, along: 0 };
   const frame = new Float64Array(9);
   const m = new Float64Array(3);
   let o = 0;
@@ -208,49 +207,10 @@ function normalShader(job: NormalJob, bvh: Bvh): Shader {
       const py = p[o + 1] * b0 + p[o + 4] * b1 + p[o + 7] * b2;
       const pz = p[o + 2] * b0 + p[o + 5] * b1 + p[o + 8] * b2;
 
-      // Outwards and inwards; of the two nearest surfaces that face the way the target does, the closer one.
-      let triangle = -1;
-      /** Where the hit is along the normal: positive outside the target, negative inside. */
-      let signed = Infinity;
-      let u = 0;
-      let v = 0;
-      if (bvh.closest(px, py, pz, nx, ny, nz, tMin, maxDistance, true, nx, ny, nz)) {
-        triangle = bvh.hitTriangle;
-        signed = bvh.hitT;
-        u = bvh.hitU;
-        v = bvh.hitV;
-      }
-      if (bvh.closest(px, py, pz, -nx, -ny, -nz, tMin, maxDistance, true, nx, ny, nz) && Math.abs(bvh.hitT) < Math.abs(signed)) {
-        triangle = bvh.hitTriangle;
-        signed = -bvh.hitT;
-        u = bvh.hitU;
-        v = bvh.hitV;
-      }
-      if (triangle === -1) return false;
-
-      // Sources may run through each other (a bump pushed into a body): a surface inside another
-      // source is not what one sees. Going outwards from the hit, leaving a solid first (through a
-      // surface facing outwards) means the hit was buried, and that outer surface takes its place.
-      // Meeting a surface from behind, or nothing, means the hit is the visible one.
-      let along = signed;
-      for (let step = 0; step < 16; step++) {
-        if (!bvh.closest(px + nx * along, py + ny * along, pz + nz * along, nx, ny, nz, skip, maxDistance - along)) break;
-        const g = bvh.hitTriangle * 9;
-        const e1x = sourcePositions[g + 3] - sourcePositions[g];
-        const e1y = sourcePositions[g + 4] - sourcePositions[g + 1];
-        const e1z = sourcePositions[g + 5] - sourcePositions[g + 2];
-        const e2x = sourcePositions[g + 6] - sourcePositions[g];
-        const e2y = sourcePositions[g + 7] - sourcePositions[g + 1];
-        const e2z = sourcePositions[g + 8] - sourcePositions[g + 2];
-        if (!((e1y * e2z - e1z * e2y) * nx + (e1z * e2x - e1x * e2z) * ny + (e1x * e2y - e1y * e2x) * nz > 0)) break;
-        along += bvh.hitT;
-        triangle = bvh.hitTriangle;
-        u = bvh.hitU;
-        v = bvh.hitV;
-      }
-
+      if (!findSource(bvh, sourcePositions, px, py, pz, nx, ny, nz, maxDistance, hit)) return false;
+      const { u, v } = hit;
       // The source's shading normal at the hit.
-      const s = triangle * 9;
+      const s = hit.triangle * 9;
       const w = 1 - u - v;
       const sx = sourceNormals[s] * w + sourceNormals[s + 3] * u + sourceNormals[s + 6] * v;
       const sy = sourceNormals[s + 1] * w + sourceNormals[s + 4] * u + sourceNormals[s + 7] * v;
@@ -290,7 +250,6 @@ function aoShader(job: AoJob, bvh: Bvh): Shader {
   const { positions: p, normals: n } = job.target;
   const { samples, distance, bias } = job;
   const points = hammersley(samples);
-  const local = new Float64Array(3);
   let o = 0;
   // Geometric normal of the current triangle.
   let gx = 0;
@@ -330,56 +289,11 @@ function aoShader(job: AoJob, bvh: Bvh): Shader {
         ny = gy;
         nz = gz;
       }
-      // Any two unit vectors perpendicular to the normal.
-      let tx: number;
-      let ty: number;
-      let tz: number;
-      if (Math.abs(nx) > 0.9) {
-        // normal x (0, 1, 0)
-        tx = -nz;
-        ty = 0;
-        tz = nx;
-      } else {
-        // normal x (1, 0, 0)
-        tx = 0;
-        ty = nz;
-        tz = -ny;
-      }
-      const tl = Math.hypot(tx, ty, tz);
-      tx /= tl;
-      ty /= tl;
-      tz /= tl;
-      const bx = ny * tz - nz * ty;
-      const by = nz * tx - nx * tz;
-      const bz = nx * ty - ny * tx;
-
       const px = p[o] * b0 + p[o + 3] * b1 + p[o + 6] * b2 + gx * bias;
       const py = p[o + 1] * b0 + p[o + 4] * b1 + p[o + 7] * b2 + gy * bias;
       const pz = p[o + 2] * b0 + p[o + 5] * b1 + p[o + 8] * b2 + gz * bias;
 
-      // The same well-spread sample set for every texel, shifted by a per-texel offset (Cranley–Patterson).
-      const h = hash32(index);
-      const shift1 = h / 4294967296;
-      const shift2 = hash32(h) / 4294967296;
-      let counted = 0;
-      let occluded = 0;
-      for (let i = 0; i < samples; i++) {
-        let u1 = points[i * 2] + shift1;
-        let u2 = points[i * 2 + 1] + shift2;
-        if (u1 >= 1) u1 -= 1;
-        if (u2 >= 1) u2 -= 1;
-        cosineDirection(u1, u2, local);
-        const dx = tx * local[0] + bx * local[1] + nx * local[2];
-        const dy = ty * local[0] + by * local[1] + ny * local[2];
-        const dz = tz * local[0] + bz * local[1] + nz * local[2];
-        // Directions below the actual triangle would only hit the triangle's own neighbourhood
-        // (the facets of a smooth low-poly object); they are left out instead of counted as dark.
-        if (!(dx * gx + dy * gy + dz * gz > 1e-4)) continue;
-        counted++;
-        if (bvh.occluded(px, py, pz, dx, dy, dz, 0, distance)) occluded++;
-      }
-      const open = counted > 0 ? 1 - occluded / counted : 1;
-      out[0] = out[1] = out[2] = Math.round(open * 255);
+      out[0] = out[1] = out[2] = Math.round(openness(bvh, points, px, py, pz, nx, ny, nz, gx, gy, gz, distance, index) * 255);
       return true;
     },
   };

@@ -3,7 +3,8 @@ import { resolveMaterialId } from '../refs';
 import { MAX_TEXTURE_BASE64, MAX_TEXTURE_SIZE, textureBytes, textureDataProblem, textureSizeProblem, textureUsers } from '../materials';
 import { newId, own, uniqueName } from '../state';
 import { textureMimeTypes, textureSlots } from '../types';
-import type { DocState, Texture } from '../types';
+import type { DocState, SceneObject, Texture } from '../types';
+import { textureOf, withTexture } from '../modifiers/kinds';
 import { requirePaintable } from './paint';
 import { defineCommand, docState, updateDocState } from './registry';
 
@@ -97,7 +98,11 @@ export const textureCommands = [
           for (const slot of textureSlots) if (maps[slot] === p.id) delete maps[slot];
           materials[materialId] = { ...materials[materialId], maps };
         }
-        return { ...s, textures, materials };
+        // Displace modifiers that read it are left without a texture.
+        const readers = Object.values(s.objects).filter((o) => o.modifiers.some((m) => textureOf(m) === p.id));
+        const objects = readers.length === 0 ? s.objects : { ...s.objects };
+        for (const o of readers) (objects as Record<string, SceneObject>)[o.id] = { ...o, modifiers: o.modifiers.map((m) => withTexture(m, (id) => (id === p.id ? null : id))) };
+        return { ...s, textures, materials, objects };
       });
       return { removed: p.id, clearedFrom: users };
     },

@@ -111,6 +111,8 @@ describe('commands that take a place on disk', () => {
       // Names, not places.
       'document.new': ['fileName'],
       'minecraft.set_settings': ['fileName'],
+      // A list of points.
+      'scene.add_lathe': ['profile', 'profileClosed', 'smoothProfile'],
       // A folder inside the resource pack.
       'library.set_config': ['defaultFolder'],
     };

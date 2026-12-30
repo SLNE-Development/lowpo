@@ -1060,11 +1060,20 @@ export const de = {
     /** Format names: file dialog filters, export actions and toasts. */
     formats: { glb: 'glTF Binär', gltf: 'glTF', fbx: 'FBX', obj: 'Wavefront OBJ', stl: 'STL', ply: 'PLY', usdz: 'USDZ', json: 'Minecraft-Java-Modell' },
     /** Entries of the export submenu that the menu area does not have. */
-    menu: { fbx: 'FBX',obj: 'OBJ (Wavefront)', stl: 'STL (3D-Druck)', ply: 'PLY', usdz: 'USDZ (AR)', json: 'Minecraft-Java-Modell (.json)' },
+    menu: { fbx: 'FBX', obj: 'OBJ (Wavefront)', stl: 'STL (3D-Druck)', ply: 'PLY', usdz: 'USDZ (AR)', json: 'Minecraft-Java-Modell (.json)' },
     written: (format: string) => `${format}-Datei geschrieben`,
     imported: 'Importiert',
     importedObjects: (n: number) => `${num(n)} ${n === 1 ? 'Objekt' : 'Objekte'} hinzugefügt`,
     importNotes: (n: number) => (n === 1 ? 'Hinweis zum Import' : `${num(n)} Hinweise zum Import`),
+    exportOnSave: 'Beim Speichern als FBX für Unity exportieren…',
+    stopExportOnSave: 'Nicht mehr beim Speichern exportieren',
+    exportOnSaveSet: (name: string) => `Jedes Speichern schreibt auch ${name}.`,
+    exportOnSaveOff: 'Speichern exportiert nicht mehr',
+    exportedOnSave: 'Beim Speichern exportiert',
+    exportOnSaveFailed: 'Gespeichert, aber nicht exportiert',
+    modelOpened: (name: string) => `${name} geöffnet`,
+    savingWrites: (name: string) => `Speichern schreibt auch ${name}.`,
+    savingKeeps: (name: string) => `Speichern überschreibt ${name} nicht, weil nicht alles daraus geladen werden konnte:`,
   },
 
   /** The interactive knife and slide of edit mode: hints in the viewport and what the tools say themselves. */

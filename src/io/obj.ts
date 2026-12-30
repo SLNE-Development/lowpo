@@ -8,6 +8,7 @@ import { faceNormal } from '../core/mesh/polymesh';
 import type { DocState, ExportResult, ImportedScene, Material, PolyMesh, Texture, TextureSlot, Vec3 } from '../core/types';
 import { FileError } from './bytes';
 import type { ImageOps } from './imageOps';
+import type { MtlLibrary } from './mtl';
 import { sanitizeFileName, uniqueFileName } from './names';
 import { fallbackMaterial, hexToRgb, worldMesh, type ExportItem } from './scene';
 
@@ -241,9 +242,9 @@ interface Part {
 /**
  * Reads an OBJ file: one object per `o` / `g` section and material. Polygons and per-corner UVs are kept.
  * The material library is a separate file a single-file import cannot see, so materials come in by name
- * only (default values), which keeps the assignment.
+ * only (default values), which keeps the assignment. With `library` (mtl.ts) they get their values.
  */
-export function parseObj(text: string, fallbackName: string): ImportedScene {
+export function parseObj(text: string, fallbackName: string, library: MtlLibrary | null = null): ImportedScene {
   const v: number[] = [];
   const vt: number[] = [];
   const parts = new Map<string, Part>();
@@ -379,6 +380,7 @@ export function parseObj(text: string, fallbackName: string): ImportedScene {
         smooth = rest !== 'off' && rest !== '0' && rest !== '';
         break;
       case 'mtllib':
+        if (library) break;
         warnings.push(
           `The materials of this OBJ are in the separate file "${rest}", which a single-file import does not read. Materials were created by name with default values; textures were not imported.`,
         );
@@ -390,14 +392,15 @@ export function parseObj(text: string, fallbackName: string): ImportedScene {
   if (v.length === 0) throw new FileError('Invalid OBJ file: it contains no vertices');
   if (faceLines === 0) throw new FileError('The OBJ file contains no faces (only points or lines), so there is nothing to import');
 
-  const scene: ImportedScene = { objects: [], groups: [], materials: [], textures: [], warnings };
+  if (library) warnings.push(...library.warnings);
+  const scene: ImportedScene = { objects: [], groups: [], materials: [], textures: library?.textures ?? [], warnings };
   const materialIndex = new Map<string, number>();
   const objectIndex = new Map<string, number>();
   for (const p of parts.values()) {
     if (p.faces.length === 0) continue;
     let material: number | null = null;
     if (p.material !== null && !noMaterial.has(p.material)) {
-      material = materialIndex.get(p.material) ?? scene.materials.push({ ...defaultMaterial, name: realNames.get(p.material) ?? p.material, maps: {}, nameOnly: true }) - 1;
+      material = materialIndex.get(p.material) ?? scene.materials.push({ ...(library?.materials.get(p.material) ?? { ...defaultMaterial, maps: {}, nameOnly: true }), name: realNames.get(p.material) ?? p.material }) - 1;
       materialIndex.set(p.material, material);
     }
     const mesh: PolyMesh = p.hasUvs ? { positions: p.positions, faces: p.faces, uvs: p.uvs } : { positions: p.positions, faces: p.faces };

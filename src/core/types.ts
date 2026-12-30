@@ -1108,8 +1108,19 @@ export const importMaterials = ['split', 'faces'] as const;
 export type ImportMaterials = (typeof importMaterials)[number];
 
 export interface ImportService {
-  /** Parses a file. Throws an Error with a clear English message if it cannot be read. */
-  import(file: { format: Exclude<ImportFormat, 'lowpo'>; name: string; base64?: string; text?: string; hierarchy?: ImportHierarchy; materials?: ImportMaterials }): Promise<ImportedScene>;
+  /**
+   * Parses a file. Throws an Error with a clear English message if it cannot be read. `beside` reads a file next to it,
+   * null if there is none: the material library and images of an OBJ, the images of an FBX that Lowpo wrote.
+   */
+  import(file: {
+    format: Exclude<ImportFormat, 'lowpo'>;
+    name: string;
+    base64?: string;
+    text?: string;
+    hierarchy?: ImportHierarchy;
+    materials?: ImportMaterials;
+    beside?: (name: string) => Promise<Uint8Array | null>;
+  }): Promise<ImportedScene>;
 }
 
 /** One point of a brush stroke: texture coordinates (v up, 0..1) and optional pen pressure (0..1, default 1). */

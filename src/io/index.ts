@@ -11,6 +11,7 @@ import { hasLinkedEmpties } from './gltfNodes';
 import { writeGlb, writeGltf } from './gltfWrite';
 import { browserImageOps, type ImageOps } from './imageOps';
 import { mergeParts } from './mergeParts';
+import { mtlNameOf, readMtl } from './mtl';
 import { fileStem } from './names';
 import { objAnchors, parseObj, writeObj } from './obj';
 import { collectItems } from './scene';
@@ -72,7 +73,7 @@ export function createExporter(ops: ImageOps = browserImageOps): ExportService {
 
 export function createImporter(ops: ImageOps = browserImageOps): ImportService {
   return {
-    async import({ format, name, base64, text, hierarchy, materials = 'split' }) {
+    async import({ format, name, base64, text, hierarchy, materials = 'split', beside }) {
       const stem = fileStem(name) || 'Import';
       // Loaders throw all kinds of things on malformed files; callers get one clear sentence.
       const guarded = async (read: () => ImportedScene | Promise<ImportedScene>): Promise<ImportedScene> => {
@@ -84,7 +85,14 @@ export function createImporter(ops: ImageOps = browserImageOps): ImportService {
           throw new Error(`The ${format.toUpperCase()} file could not be read (it may be damaged or not a ${format.toUpperCase()} file): ${message}`);
         }
       };
-      if (format === 'obj') return guarded(() => parseObj(text ?? new TextDecoder().decode(fromBase64(base64 ?? '')), stem));
+      if (format === 'obj') {
+        return guarded(async () => {
+          const obj = text ?? new TextDecoder().decode(fromBase64(base64 ?? ''));
+          const mtlName = beside ? mtlNameOf(obj) : null;
+          const mtl = mtlName ? await beside!(mtlName) : null;
+          return parseObj(obj, stem, mtl && (await readMtl(new TextDecoder().decode(mtl), beside!)));
+        });
+      }
       const bytes = base64 !== undefined ? fromBase64(base64) : new TextEncoder().encode(text ?? '');
       if (bytes.length === 0) throw new FileError('The file is empty');
       switch (format) {
@@ -96,7 +104,7 @@ export function createImporter(ops: ImageOps = browserImageOps): ImportService {
         case 'ply':
           return guarded(() => readPly(bytes, stem));
         case 'fbx':
-          return guarded(() => readFbx(bytes, stem, hierarchy));
+          return guarded(() => readFbx(bytes, stem, hierarchy, beside));
       }
     },
   };

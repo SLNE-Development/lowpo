@@ -1,11 +1,13 @@
 // Files handed to Lowpo by the system: a double-click on a .lowpo file starts Lowpo with it, or - when
-// Lowpo already runs - the second start passes it on (`app://open-files`) and exits.
+// Lowpo already runs - the second start passes it on (`app://open-files`) and exits. The Unity script in docs/unity
+// hands over model files the same way (openModel.ts).
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getLocal, setLocal } from '../app/localSettings';
 import { notifyError } from '../ui/toast';
 import { useUi } from '../ui/uiStore';
 import { openOrActivate } from './openFile';
+import { isEditableModel, openModelForEditing } from './openModel';
 import { applyStartBehaviour } from './recentFiles';
 
 function fileStem(path: string): string {
@@ -15,6 +17,7 @@ function fileStem(path: string): string {
 }
 
 async function openFile(path: string): Promise<void> {
+  if (isEditableModel(path)) return openModelForEditing(path);
   if (!path.toLowerCase().endsWith('.lowpo')) return;
   // Already open: just shows it.
   await openOrActivate(path, () => invoke<string>('read_text_file', { path }), { name: fileStem(path) });

@@ -341,6 +341,7 @@ function Menus() {
             <ActionItem key={format} id={`file.export_${format}`} title={t.files.menu[format]} />
           ))}
           <ActionItem id="file.export_json" title={t.files.menu.json} />
+          <ActionItem id="file.export_on_save" />
         </Submenu>
         <ActionItem id="render.open" />
         <MenuSeparator />

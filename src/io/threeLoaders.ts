@@ -9,6 +9,7 @@ import { FileError, toBase64 } from './bytes';
 import { readFbxNotes } from './fbxNotes';
 import { notedName, readsObjects, walkObjects } from './gltfHierarchy';
 import { imageSize, sniffImage } from './imageInfo';
+import type { ReadBeside } from './mtl';
 import { convertTree } from './threeImport';
 
 // PLY has a parser of its own: three's loader cannot keep its polygons.
@@ -59,9 +60,10 @@ const noImages = new NoImages();
  * (colour, emissive, roughness estimated from shininess) and textures embedded in the file. Textures that
  * are separate files are skipped. The loader rotates Z-up files to Y up; the file's unit (UnitScaleFactor,
  * centimetres per unit) is converted to meters here. Files that Lowpo wrote come back with their parents, empties
- * and anchors (`hierarchy` as for glTF) and the exact values and all maps of their materials.
+ * and anchors (`hierarchy` as for glTF) and the exact values and all maps of their materials; `beside` reads the images
+ * next to such a file.
  */
-export async function readFbx(bytes: Uint8Array<ArrayBuffer>, name: string, hierarchy: ImportHierarchy = 'auto'): Promise<ImportedScene> {
+export async function readFbx(bytes: Uint8Array<ArrayBuffer>, name: string, hierarchy: ImportHierarchy = 'auto', beside?: ReadBeside): Promise<ImportedScene> {
   const warnings: string[] = [];
   const external = new Set<string>();
   const manager = new LoadingManager();
@@ -146,16 +148,17 @@ export async function readFbx(bytes: Uint8Array<ArrayBuffer>, name: string, hier
   const alphaImages: string[] = [];
   const notedImages = new Map<number, number | undefined>();
   /** The image that a noted material names, once per image. */
-  const notedImage = (id: unknown): number | undefined => {
+  const notedImage = async (id: unknown): Promise<number | undefined> => {
     const image = typeof id === 'number' ? notes!.images.get(id) : undefined;
     if (!image || typeof id !== 'number') return undefined;
     if (notedImages.has(id)) return notedImages.get(id);
     let index: number | undefined;
-    if (!image.bytes) external.add(image.file || image.name);
+    const data = image.bytes ?? (image.file && beside ? await beside(image.file) : null);
+    if (!data) external.add(image.file || image.name);
     else {
-      const mimeType = sniffImage(image.bytes);
-      const size = imageSize(image.bytes);
-      if (mimeType && size) index = textures.push({ name: image.name, mimeType, data: toBase64(image.bytes), ...size }) - 1;
+      const mimeType = sniffImage(data);
+      const size = imageSize(data);
+      if (mimeType && size) index = textures.push({ name: image.name, mimeType, data: toBase64(data), ...size }) - 1;
       else warnings.push(`Skipped the embedded texture "${image.name}": only PNG, JPEG and WebP images can be imported`);
     }
     notedImages.set(id, index);
@@ -169,7 +172,7 @@ export async function readFbx(bytes: Uint8Array<ArrayBuffer>, name: string, hier
       const { maps: noted, ...values } = note;
       const maps: Partial<Record<TextureSlot, number>> = {};
       for (const slot of textureSlots) {
-        const index = notedImage((noted as Record<string, unknown> | undefined)?.[slot]);
+        const index = await notedImage((noted as Record<string, unknown> | undefined)?.[slot]);
         if (index !== undefined) maps[slot] = index;
       }
       materialIndex.set(m, materials.length);

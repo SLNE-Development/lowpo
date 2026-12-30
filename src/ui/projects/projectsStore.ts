@@ -11,6 +11,8 @@ import { noteRecentFile } from '../../bridge/recentFiles';
 import { confirmSaveOver } from '../../bridge/saveGuard';
 import type { LibrarySaveReport } from '../../bridge/files';
 import { getT } from '../../i18n';
+import type { ExportOutcome } from '../../core/exportOnSave';
+import { notifyExports } from '../exportNotices';
 import { notifyNotWritten, notifySavedResult } from '../library/libraryNotices';
 import { notifyError, notifyInfo, notifySuccess, toastManager } from '../toast';
 import { absolutePath, extensionOf, fileKind, joinPath, movedPath, parentOf, relativeTo, samePath, stemOf, withExtension, withGitStatus } from './projectModel';
@@ -433,7 +435,8 @@ async function writeDocument(project: ProjectInfo, docId: string, path: string, 
     }
     detachReplaced([filePath], doc.id);
     await rememberDiskTime(doc.id, filePath);
-    const marked = (await execute('document.mark_saved', { id: doc.id, filePath, name: stemOf(path), revision: doc.revision })) as { library?: LibrarySaveReport };
+    const marked = (await execute('document.mark_saved', { id: doc.id, filePath, name: stemOf(path), revision: doc.revision })) as { library?: LibrarySaveReport; exports?: ExportOutcome[] };
+    notifyExports(marked.exports);
     noteRecentFile(filePath);
     // Like Ctrl+S: the linked textures that were skipped or failed are named, not hidden behind "saved".
     if (marked.library?.skipped?.length) notifyNotWritten(doc.id, marked.library);

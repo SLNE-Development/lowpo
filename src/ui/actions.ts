@@ -1,5 +1,5 @@
 import { execute, selectDocState, useApp } from '../app/store';
-import { exportFile, importFile, openProject, saveProject } from '../bridge/files';
+import { exportFile, importFile, openProject, saveProject, toggleExportOnSave } from '../bridge/files';
 import { openModelDialog } from './modelImport/modelImportFlows';
 import { openBakeDialog } from './bake/bakeStore';
 import { openRenderDialog } from './render/renderStore';
@@ -260,6 +260,13 @@ async function exportActiveDoc(format: ExportFormat) {
   if (await exportFile(format)) notifySuccess(getT().toasts.exported, getT().files.written(getT().files.formats[format]));
 }
 
+async function exportOnSave() {
+  const name = await toggleExportOnSave();
+  const t = getT().files;
+  if (name === '') notifySuccess(t.exportOnSaveOff);
+  else if (name !== null) notifySuccess(t.exportOnSaveSet(name));
+}
+
 async function importIntoActiveDoc() {
   const result = await importFile();
   if (!result) return;
@@ -288,6 +295,7 @@ export const actions: readonly Action[] = [
   ...(['fbx', 'obj', 'stl', 'ply', 'usdz'] as const).map((format) =>
     action({ id: `file.export_${format}`, title: (t) => t.files.exportAs(t.files.formats[format]), group: 'file', formats: FREE_ONLY, run: () => exportActiveDoc(format) }),
   ),
+  action({ id: 'file.export_on_save', title: (t) => (selectDocState(useApp.getState()).exportOnSave?.length ? t.files.stopExportOnSave : t.files.exportOnSave), group: 'file', formats: FREE_ONLY, run: exportOnSave }),
   action({ id: 'file.export_json', title: (t) => t.files.exportAs(t.files.formats.json), group: 'file', command: 'export.file', formats: MINECRAFT_ONLY, run: () => exportActiveDoc('json') }),
   action({ id: 'render.open', title: (t) => t.render.open, group: 'file', keys: ['Ctrl+R', 'F12'], inInputs: true, command: 'render.image', run: openRenderDialog }),
   action({ id: 'file.close', title: (t) => t.actions.close, group: 'file', keys: ['Ctrl+W'], inInputs: true, command: 'document.close', covers: true, run: () => requestCloseDoc(useApp.getState().activeDocId) }),

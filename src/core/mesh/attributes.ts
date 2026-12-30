@@ -1,7 +1,7 @@
 // Data at vertices, edges and face corners, and the one place that takes it through a change of a mesh.
 // Operations build bare meshes (positions and faces) and only say where every new vertex and face comes
 // from (`MeshSources`); `carry` does the rest. DOM-free.
-import type { Edge, MeshWeights, PolyMesh, Vec3 } from '../types';
+import type { Edge, MeshWeights, PolyMesh, ShapeKey, Vec3 } from '../types';
 import { triangulateFace } from './polymesh';
 import { markedEdges, markNames, type EdgeMarks } from './topology';
 
@@ -167,10 +167,12 @@ export function carry(before: PolyMesh, result: PolyMesh, sources: () => MeshSou
   // Likewise face materials: what the result has of its own (another length, or not the old list) is only kept when it fits.
   const old = before.faceMaterials;
   const materials = old !== undefined && (result.faceMaterials === undefined || result.faceMaterials === old || result.faceMaterials.length !== result.faces.length);
-  if (!uvs && !weights && !materials && !before.seams && !before.sharp) return result;
+  const shapes = before.shapes !== undefined && (result.shapes === undefined || result.shapes === before.shapes || result.shapes.some((s) => s.offsets.length !== result.positions.length));
+  if (!uvs && !weights && !materials && !shapes && !before.seams && !before.sharp) return result;
   const from = sources();
   return {
     ...result,
+    ...(shapes ? { shapes: carriedShapes(before.shapes!, from) } : {}),
     ...(materials ? { faceMaterials: carriedMaterials(old, result, from) } : {}),
     ...(uvs ? { uvs: carriedUvs(before, result, from) } : {}),
     ...(weights ? { weights: carriedWeights(before.weights!, from) } : {}),
@@ -210,6 +212,18 @@ function carriedMaterials(old: readonly (string | null)[], result: PolyMesh, { f
 function carriedWeights(old: Weights, { vertices }: MeshSources): Weights {
   if (vertices.length === old.vertices.length && vertices.every(({ from }, v) => from.length === 1 && from[0][0] === v && from[0][1] === 1)) return old;
   return { bones: old.bones, vertices: vertices.map(({ from }) => mixWeights(old, from)) };
+}
+
+/** Shape keys of the new vertices: the offsets of their sources, mixed. */
+function carriedShapes(old: readonly ShapeKey[], { vertices }: MeshSources): readonly ShapeKey[] {
+  if (vertices.length * 3 === old[0]?.offsets.length && vertices.every(({ from }, v) => from.length === 1 && from[0][0] === v && from[0][1] === 1)) return old;
+  return old.map((key) => {
+    const offsets = new Array<number>(vertices.length * 3).fill(0);
+    vertices.forEach(({ from }, v) => {
+      for (const [source, factor] of from) for (let k = 0; k < 3; k++) offsets[v * 3 + k] += key.offsets[source * 3 + k] * factor;
+    });
+    return { ...key, offsets };
+  });
 }
 
 function carriedMarks(before: PolyMesh, result: PolyMesh, { vertices, remap }: MeshSources, overrides: EdgeMarks) {
@@ -375,6 +389,24 @@ export function concatMeshes(meshes: readonly PolyMesh[]): PolyMesh {
     ...(marks.seams.length > 0 ? { seams: marks.seams } : {}),
     ...(marks.sharp.length > 0 ? { sharp: marks.sharp } : {}),
     ...(weights ? { weights } : {}),
+    ...concatShapes(meshes),
+  };
+}
+
+/** The shape keys of joined meshes: keys of the same name become one, whose value is that of the first; the others stay still. */
+function concatShapes(meshes: readonly PolyMesh[]): { shapes?: ShapeKey[] } {
+  const keys = new Map<string, number>();
+  for (const mesh of meshes) for (const key of mesh.shapes ?? []) if (!keys.has(key.name)) keys.set(key.name, key.value);
+  if (keys.size === 0) return {};
+  return {
+    shapes: [...keys].map(([name, value]) => {
+      const offsets: number[] = [];
+      for (const mesh of meshes) {
+        const key = mesh.shapes?.find((s) => s.name === name);
+        for (let i = 0; i < mesh.positions.length; i++) offsets.push(key?.offsets[i] ?? 0);
+      }
+      return { name, value, offsets };
+    }),
   };
 }
 
@@ -417,7 +449,7 @@ const sameStored = (a: number, b: number): boolean => Math.abs(a - b) <= 1e-6 * 
  * script or an agent): while faces and positions are the same, marked edges stay, and UVs if it brings none.
  */
 export function keepData(old: PolyMesh, next: PolyMesh): PolyMesh {
-  if (!old.seams && !old.sharp && !old.weights && (!old.uvs || next.uvs) && (!old.faceMaterials || next.faceMaterials)) return next;
+  if (!old.seams && !old.sharp && !old.weights && (!old.shapes || next.shapes) && (!old.uvs || next.uvs) && (!old.faceMaterials || next.faceMaterials)) return next;
   const same =
     old.positions.length === next.positions.length &&
     old.faces.length === next.faces.length &&
@@ -427,5 +459,6 @@ export function keepData(old: PolyMesh, next: PolyMesh): PolyMesh {
   const uvs = next.uvs ?? old.uvs;
   const weights = next.weights ?? old.weights;
   const faceMaterials = next.faceMaterials ?? old.faceMaterials;
-  return { ...next, ...(faceMaterials ? { faceMaterials } : {}), ...(uvs ? { uvs } : {}), ...(old.seams ? { seams: old.seams } : {}), ...(old.sharp ? { sharp: old.sharp } : {}), ...(weights ? { weights } : {}) };
+  const shapes = next.shapes ?? old.shapes;
+  return { ...next, ...(shapes ? { shapes } : {}), ...(faceMaterials ? { faceMaterials } : {}), ...(uvs ? { uvs } : {}), ...(old.seams ? { seams: old.seams } : {}), ...(old.sharp ? { sharp: old.sharp } : {}), ...(weights ? { weights } : {}) };
 }

@@ -42,6 +42,16 @@ export interface PolyMesh {
    * (one material's part of an object must keep the normals of the whole); never stored in a document.
    */
   readonly normals?: readonly (readonly number[])[];
+  /** Shape keys (core/mesh/shapeKeys.ts), names unique. Absent = none. `positions` is the shape with every value at 0. */
+  readonly shapes?: readonly ShapeKey[];
+}
+
+/** A named variant of a mesh with the same vertices and faces: value 1 adds the whole offset of every vertex. */
+export interface ShapeKey {
+  readonly name: string;
+  readonly value: number;
+  /** xyz per vertex, in the order of `positions`. */
+  readonly offsets: readonly number[];
 }
 
 /**
@@ -147,7 +157,7 @@ export interface Transform {
 /** An undirected edge as a vertex index pair with a < b. */
 export type Edge = readonly [number, number];
 
-export const modifierTypes = ['mirror', 'subdivision', 'array', 'boolean'] as const;
+export const modifierTypes = ['mirror', 'subdivision', 'array', 'boolean', 'decimate'] as const;
 export type ModifierType = (typeof modifierTypes)[number];
 
 export const booleanOperations = ['union', 'difference', 'intersect'] as const;
@@ -189,6 +199,15 @@ export type Modifier =
       readonly operation: BooleanOperation;
       /** The other object; null (or a missing object) makes the modifier a no-op. */
       readonly targetId: string | null;
+    })
+  | (ModifierBase & {
+      readonly type: 'decimate';
+      /** Share of the triangles that stay (0-1); not used while `triangles` is set. */
+      readonly ratio: number;
+      /** Triangles to end with, or null. */
+      readonly triangles: number | null;
+      /** Largest deviation from the shape in local units; 0 = no limit. */
+      readonly maxError: number;
     });
 
 export interface SceneObject {

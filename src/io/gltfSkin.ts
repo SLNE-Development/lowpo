@@ -16,7 +16,7 @@
 // on the hierarchy node of the object, which `planNodes` writes where the object belongs.
 import { Matrix4, Quaternion, Vector3 } from 'three';
 import { isUniformScale } from '../core/hierarchy';
-import { evaluateObject } from '../core/modifiers/evaluate';
+import { evaluateWithShapes } from '../core/modifiers/evaluate';
 import { IDENTITY, boneIndex, invert, mul, poseMatrix, restMatrix } from '../core/rig/pose';
 import { skinnedBy } from '../core/rig/skinning';
 import { own } from '../core/state';
@@ -166,7 +166,7 @@ export function planSkins(source: DocState, state: DocState, items: readonly Exp
     // reverses it where armature^-1 * object mirrors, which is the armature's mirroring, not the mesh's).
     const object = transformMatrix(item.transform);
     const toArmature = arm.clone().invert().multiply(object);
-    let mesh = bakeMesh(evaluateObject(state, item.id).mesh, toArmature);
+    let mesh = bakeMesh(evaluateWithShapes(state, item.id).mesh, toArmature);
     if (toArmature.determinant() < 0 !== object.determinant() < 0) mesh = reversed(mesh);
     // One material's part of the object: shaded like the whole.
     if (item.faces) mesh = pickFaces(withFixedNormals(mesh, item.shading), item.faces);

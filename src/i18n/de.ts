@@ -527,6 +527,7 @@ export const de = {
       subdivision: 'Unterteilung',
       array: 'Reihe',
       boolean: 'Boolesch',
+      decimate: 'Reduzieren',
     },
     /** Names in the menu that adds a modifier, where there is room for the full name. */
     menuNames: {
@@ -534,6 +535,7 @@ export const de = {
       subdivision: 'Unterteilung',
       array: 'Reihe',
       boolean: 'Boolesch',
+      decimate: 'Dreiecke reduzieren',
     },
     enabled: (modifier: string) => `${modifier} aktiv`,
     enable: 'Einschalten',
@@ -567,6 +569,11 @@ export const de = {
     target: 'Zielobjekt',
     pickTarget: 'Objekt wählen',
     noTarget: 'Kein weiteres Objekt',
+    decimateBy: 'Ziel',
+    decimateModes: { ratio: 'Anteil', count: 'Zielzahl' },
+    ratio: 'Anteil',
+    triangles: 'Dreiecke',
+    maxError: 'Max. Abweichung',
   },
 
   /** The material section of the properties panel. */

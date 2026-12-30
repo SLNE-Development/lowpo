@@ -11,6 +11,9 @@ const fields = {
   offset: vec3,
   operation: z.enum(booleanOperations),
   targetId: z.string().nullable(),
+  ratio: z.number().min(0).max(1),
+  triangles: z.number().int().min(1).nullable(),
+  maxError: z.number().finite().min(0),
 };
 
 /** Parameters of each modifier type (without id / enabled). Defaults are what a new modifier starts with. */
@@ -31,6 +34,11 @@ export const modifierParams = {
   boolean: z.object({
     operation: fields.operation.default('difference'),
     targetId: fields.targetId.default(null),
+  }),
+  decimate: z.object({
+    ratio: fields.ratio.default(0.5),
+    triangles: fields.triangles.default(null),
+    maxError: fields.maxError.default(0),
   }),
 };
 
@@ -68,6 +76,9 @@ export const modifierCommandParams = {
     ),
   operation: fields.operation.optional().describe('boolean: union, difference (this minus target) or intersect (default difference).'),
   targetId: fields.targetId.optional().describe('boolean: id of the other object. Its mesh after its own modifiers is used.'),
+  ratio: fields.ratio.optional().describe('decimate: share of the triangles that stay, 0-1 (default 0.5). Not used while triangles is set.'),
+  triangles: fields.triangles.optional().describe('decimate: number of triangles to end with; null goes back to ratio (default null).'),
+  maxError: fields.maxError.optional().describe('decimate: largest distance the surface may move, in local units, even if the target count is then not reached; 0 = no limit (default 0).'),
 };
 
 const base = { id: z.string().min(1), enabled: z.boolean().default(true) };
@@ -78,4 +89,5 @@ export const modifierSchema = z.discriminatedUnion('type', [
   z.object({ ...base, type: z.literal('subdivision'), ...modifierParams.subdivision.shape }),
   z.object({ ...base, type: z.literal('array'), ...modifierParams.array.shape }),
   z.object({ ...base, type: z.literal('boolean'), ...modifierParams.boolean.shape }),
+  z.object({ ...base, type: z.literal('decimate'), ...modifierParams.decimate.shape }),
 ]);

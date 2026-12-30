@@ -1,4 +1,6 @@
 import { instanceWorldTransform } from '../instances/model';
+import { decimate } from '../mesh/decimate';
+import { applyToShapes, shapedMesh } from '../mesh/shapeKeys';
 import { mirrorBoneMap } from '../rig/mirrorNames';
 import { own } from '../state';
 import type { Bone, DocState, Modifier, PolyMesh, SceneObject, Transform } from '../types';
@@ -82,13 +84,40 @@ function applyResolved(state: DocState, object: SceneObject, mesh: PolyMesh, mod
       });
       return boolean(mesh, target!.evaluated.mesh, matrices, modifier.operation);
     }
+    case 'decimate':
+      return decimate(mesh, {
+        ...(modifier.triangles !== null ? { triangles: modifier.triangles } : { ratio: modifier.ratio }),
+        ...(modifier.maxError > 0 ? { maxError: modifier.maxError } : {}),
+      }).mesh;
   }
 }
 
-/** Applies one modifier of `object` to `mesh` (in the object's local space). Throws if it cannot be applied. */
-export function applyModifier(state: DocState, object: SceneObject, mesh: PolyMesh, modifier: Modifier): PolyMesh {
+/** Applies one modifier of `object` to `mesh` (in the object's local space), its shape keys included. Throws if it cannot be applied. */
+export function applyModifier(state: DocState, object: SceneObject, mesh: PolyMesh, modifier: Modifier, dropped: string[] = []): PolyMesh {
   const target = modifier.type === 'boolean' ? resolveTarget(state, object, modifier.targetId) : null;
-  return applyResolved(state, object, mesh, modifier, target);
+  const result = applyToShapes(mesh, (m) => applyResolved(state, object, m, modifier, target), modifier.type === 'decimate');
+  dropped.push(...result.dropped);
+  return result.mesh;
+}
+
+/**
+ * The object's mesh after its modifiers WITH its shape keys (values untouched, `positions` = all at 0), for exports that
+ * can hold them. `dropped`: keys a modifier could not keep. Without shape keys simply the evaluated mesh.
+ */
+export function evaluateWithShapes(state: DocState, objectId: string): { mesh: PolyMesh; dropped: string[] } {
+  const object = own(state.objects, objectId);
+  const dropped: string[] = [];
+  if (!object?.mesh.shapes) return { mesh: evaluateObject(state, objectId).mesh, dropped };
+  let mesh = object.mesh;
+  for (const modifier of object.modifiers) {
+    if (!modifier.enabled) continue;
+    try {
+      mesh = applyModifier(state, object, mesh, modifier, dropped);
+    } catch {
+      // Skipped, as in evaluateObject.
+    }
+  }
+  return { mesh, dropped };
 }
 
 interface CacheEntry {
@@ -132,7 +161,7 @@ function isValid(entry: CacheEntry | undefined, state: DocState, object: SceneOb
 
 /**
  * Evaluates an object's modifier stack. Cached: repeated calls with unchanged inputs return the
- * same `Evaluated` object, and an object without enabled modifiers returns its base mesh itself.
+ * same `Evaluated` object, and an object without enabled modifiers and shape keys returns its base mesh itself.
  * Modifiers that fail (see `errors`) are skipped. Boolean modifiers need `initModifiers()` to have
  * resolved; until then they are skipped with an error, and the next call after it returns a new result.
  */
@@ -142,7 +171,7 @@ export function evaluateObject(state: DocState, objectId: string): Evaluated {
   const enabled = object.modifiers.filter((m) => m.enabled);
   if (enabled.length === 0) {
     let plain = unmodified.get(object.mesh);
-    if (!plain) unmodified.set(object.mesh, (plain = { mesh: object.mesh, errors: {} }));
+    if (!plain) unmodified.set(object.mesh, (plain = { mesh: shapedMesh(object.mesh), errors: {} }));
     return plain;
   }
 
@@ -153,7 +182,7 @@ export function evaluateObject(state: DocState, objectId: string): Evaluated {
       const ready = manifoldReady();
       const targets: Target[] = [];
       const errors: Record<string, string> = {};
-      let mesh = object.mesh;
+      let mesh = shapedMesh(object.mesh);
       for (const modifier of enabled) {
         let target: Target | null = null;
         if (modifier.type === 'boolean') targets.push((target = resolveTarget(state, object, modifier.targetId)));

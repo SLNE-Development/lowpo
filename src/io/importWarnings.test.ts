@@ -67,7 +67,6 @@ describe('glTF import warnings for ignored features', () => {
     expect(warnings).toEqual([
       'Skipped 2 animation(s), which cannot be imported: Walk, #1',
       'Skipped 1 skin(s): bones and weights cannot be imported, so meshes stay in their bind pose: Body',
-      'Skipped the morph targets (shape keys) of 1 mesh(es): Hull',
       'Skipped 1 camera(s): Shot',
       'Skipped 1 light(s): Sun',
       'Skipped the vertex colours of 1 mesh(es): Hull',

@@ -1,6 +1,6 @@
 // Content hashes of scene objects, for "replace only what changed" (scene.upsert_mesh, group.sync). DOM-free.
 import { markNames } from '../mesh/topology';
-import type { SceneObject } from '../types';
+import type { SceneObject, ShapeKey } from '../types';
 
 /**
  * Numbers are compared on a grid of 1e-6 (a micrometre for coordinates), so float noise from a generator
@@ -55,6 +55,7 @@ export interface ObjectContent {
   seams?: readonly (readonly [number, number])[];
   sharp?: readonly (readonly [number, number])[];
   faceMaterials?: readonly (string | null)[];
+  shapes?: readonly ShapeKey[];
   position: readonly number[];
   rotation: readonly number[];
   scale: readonly number[];
@@ -114,6 +115,10 @@ export function contentHash(c: ObjectContent): string {
     h.sep(12);
     for (const id of c.faceMaterials) h.str(id ?? '');
   }
+  for (const key of c.shapes ?? []) {
+    h.sep(13).str(key.name).num(key.value);
+    for (let i = 0; i < key.offsets.length; i++) h.num(key.offsets[i]);
+  }
   return h.hex();
 }
 
@@ -131,6 +136,7 @@ export function objectHash(obj: SceneObject): string {
       seams: obj.mesh.seams,
       sharp: obj.mesh.sharp,
       faceMaterials: obj.mesh.faceMaterials,
+      shapes: obj.mesh.shapes,
       position: obj.transform.position,
       rotation: obj.transform.rotation,
       scale: obj.transform.scale,

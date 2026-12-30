@@ -117,6 +117,8 @@ export function specContent(r: ResolvedSpec, name: string): ObjectContent {
     uvs: r.mesh.uvs,
     seams: r.mesh.seams,
     sharp: r.mesh.sharp,
+    faceMaterials: r.mesh.faceMaterials,
+    shapes: r.mesh.shapes,
     position: r.spec.position,
     rotation: r.spec.rotation,
     scale: r.scale,

@@ -211,7 +211,10 @@ async function build(state: DocState, items: readonly ExportItem[], ops: ImageOp
     if (known !== undefined) return known;
     const primitives = parts.map((part, i) => addPrimitive(part, used[i], joints));
     const name = plan.names.mesh(nodeName, primitives.length);
-    const index = meshes.push({ name, primitives, ...(name === nodeName ? {} : { extras: { lowpo: { name: nodeName } } }) }) - 1;
+    // The names of morph targets have no place in glTF itself; `targetNames` is what other tools read and write.
+    const shapes = parts[0].mesh.shapes;
+    const extras = { ...(name === nodeName ? {} : { lowpo: { name: nodeName } }), ...(shapes ? { targetNames: shapes.map((s) => s.name) } : {}) };
+    const index = meshes.push({ name, primitives, ...(shapes ? { weights: shapes.map((s) => s.value) } : {}), ...(Object.keys(extras).length > 0 ? { extras } : {}) }) - 1;
     meshIndex.set(key, index);
     return index;
   }
@@ -245,6 +248,7 @@ async function build(state: DocState, items: readonly ExportItem[], ops: ImageOp
     const small = tris.positions.length / 3 <= 65535;
     const indices = buffer.accessor(small ? new Uint16Array(tris.indices) : tris.indices, 'SCALAR', ELEMENT_ARRAY_BUFFER);
     const primitive: Json = { attributes, indices, material, mode: 4 };
+    if (tris.targets) primitive.targets = tris.targets.map((target) => ({ POSITION: buffer.accessor(target, 'VEC3', ARRAY_BUFFER, true) }));
     // glTF has only triangles; this note lets the importer restore the polygons (see polygons.ts).
     const polygons = polygonExtra(item.mesh, tris.indices);
     // Seams and sharp edges have no glTF counterpart either (see edgeMarks.ts).

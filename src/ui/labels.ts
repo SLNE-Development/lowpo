@@ -42,6 +42,7 @@ import {
   Square,
   Torus,
   type LucideIcon,
+  Triangle,
 } from 'lucide-react';
 import type { PrimitiveType } from '../core/mesh/primitives';
 import type { ModifierType, Shading, Tool, Workspace } from '../core/types';
@@ -111,4 +112,5 @@ export const modifierIcons: Record<ModifierType, LucideIcon> = {
   subdivision: Grid2x2,
   array: CopyPlus,
   boolean: SquaresSubtract,
+  decimate: Triangle,
 };

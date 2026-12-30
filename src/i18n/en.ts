@@ -498,12 +498,14 @@ export const en: Dictionary = {
       subdivision: 'Subdivision',
       array: 'Array',
       boolean: 'Boolean',
+      decimate: 'Decimate',
     },
     menuNames: {
       mirror: 'Mirror',
       subdivision: 'Subdivision Surface',
       array: 'Array',
       boolean: 'Boolean',
+      decimate: 'Decimate',
     },
     enabled: (modifier) => `${modifier} enabled`,
     enable: 'Enable',
@@ -537,6 +539,11 @@ export const en: Dictionary = {
     target: 'Target',
     pickTarget: 'Choose object',
     noTarget: 'No other object',
+    decimateBy: 'Goal',
+    decimateModes: { ratio: 'Ratio', count: 'Count' },
+    ratio: 'Ratio',
+    triangles: 'Triangles',
+    maxError: 'Max. Deviation',
   },
 
   materials: {

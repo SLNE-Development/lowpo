@@ -225,6 +225,8 @@ const rows: Row[] = [
   { command: 'modifier.apply', carries: true, note: 'mirror', apply: modifier({ type: 'mirror', x: true }), seams: 4, sharp: 4, steps: 2 },
   { command: 'modifier.apply', carries: true, note: 'array', apply: modifier({ type: 'array', count: 3, offset: [0, 5, 0] }), seams: 6, sharp: 6, steps: 2 },
   { command: 'modifier.apply', carries: true, note: 'subdivision', allNew: true, apply: modifier({ type: 'subdivision', levels: 1 }), seams: 4, sharp: 4, steps: 2 },
+  // Every edge of the cube is where two islands meet, so one corner moves along an edge onto another.
+  { command: 'modifier.apply', carries: true, note: 'decimate', apply: modifier({ type: 'decimate', triangles: 10 }), seams: 2, sharp: 2, steps: 2 },
   {
     command: 'modifier.apply', carries: true,
     note: 'boolean', allNew: true,

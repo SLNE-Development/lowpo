@@ -4,9 +4,11 @@ import { defaultMaterial } from '../core/materials';
 import { pickFaces, shownNormals, splitByMaterial, withFaceMaterials } from '../core/mesh/faceMaterials';
 import { needsCornerNormals, shadingOf, type NormalShading } from '../core/mesh/normals';
 import { newell, triangulate, triangulateFaceCorners } from '../core/mesh/polymesh';
+import { turnedShapes } from '../core/mesh/shapeKeys';
+import { evaluateWithShapes } from '../core/modifiers/evaluate';
 import { meshFaceIndex } from '../core/minecraft/cuboid';
 import { frameCount } from '../core/minecraft/paintRegions';
-import { posedMesh } from '../core/rig/skinning';
+import { posedMesh, skinnedBy } from '../core/rig/skinning';
 import { cuboidFaces, type Cuboid, type DocState, type Material, type PolyMesh, type Texture, type Transform } from '../core/types';
 
 export interface ExportItem {
@@ -71,9 +73,10 @@ export function withFixedNormals(mesh: PolyMesh, shading: NormalShading): PolyMe
 /**
  * The visible objects (limited to `ids` if given) that have geometry, in outliner order. A cuboid element
  * comes as one item per texture, an object with materials on single faces as one per material, next to each other
- * and with the same `id`.
+ * and with the same `id`. `shapeWarnings` (glTF): meshes keep their shape keys (`PolyMesh.shapes`) instead of being
+ * written as they are shown, and it receives what gets lost.
  */
-export function collectItems(state: DocState, ids?: readonly string[]): ExportItem[] {
+export function collectItems(state: DocState, ids?: readonly string[], options: { shapeWarnings?: string[] } = {}): ExportItem[] {
   const only = ids ? new Set(ids) : null;
   const items: ExportItem[] = [];
   // Shared between elements, because the writers tell materials apart by object.
@@ -83,8 +86,14 @@ export function collectItems(state: DocState, ids?: readonly string[]): ExportIt
     const obj = state.objects[id];
     if (!obj || !obj.visible || (only && !only.has(id))) continue;
     // Bound meshes in their static pose: the exporters and the path tracer write what is shown.
-    const mesh = posedMesh(state, id);
+    let mesh = posedMesh(state, id);
     if (mesh.faces.length === 0) continue;
+    if (options.shapeWarnings && obj.mesh.shapes) {
+      const shaped = evaluateWithShapes(state, id);
+      if (shaped.dropped.length > 0) options.shapeWarnings.push(`"${obj.name}": the shape keys ${[...new Set(shaped.dropped)].map((n) => `"${n}"`).join(', ')} change the faces its modifiers produce, so they were not written`);
+      // A skinned mesh gets its rest shape in planSkins.
+      if (!skinnedBy(state, obj)) mesh = shaped.mesh;
+    }
     const item = { id, name: obj.name, transform: obj.transform, groupId: obj.groupId };
     if (!obj.cuboid) {
       const shading = shadingOf(obj);
@@ -140,6 +149,7 @@ export function bakeMesh(mesh: PolyMesh, matrix: Matrix4): PolyMesh {
     positions[i + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
   }
   const mirrored = matrix.determinant() < 0;
+  if (mesh.shapes) mesh = { ...mesh, ...turnedShapes(mesh, [e[0], e[4], e[8], e[1], e[5], e[9], e[2], e[6], e[10]]) };
   if (mesh.normals) mesh = { ...mesh, normals: turnedNormals(mesh.normals, matrix, mirrored) };
   if (!mirrored) return { ...mesh, positions };
   // Keep the first corner, reverse the rest.
@@ -194,6 +204,8 @@ export interface IndexedTriangles {
   joints?: Uint16Array;
   /** With skin data: four weights per vertex. */
   skinWeights?: Float32Array;
+  /** For a mesh with shape keys: per key the offset of every vertex (xyz). Corners of different vertices of the mesh are not merged. */
+  targets?: Float32Array[];
 }
 
 export interface IndexedTrianglesOptions {
@@ -210,7 +222,8 @@ export function indexedTriangles(mesh: PolyMesh, shading: boolean | NormalShadin
   const corners = soup.positions.length / 3;
   const tangentAt = soup.uvs ? 8 : 6;
   const base = tangentAt + (soup.tangents ? 4 : 0);
-  const stride = skin ? base + 8 : base;
+  const shapes = mesh.shapes;
+  const stride = base + (skin ? 8 : 0) + (shapes ? 1 : 0);
   const data = new Float32Array(corners * stride);
   for (let c = 0; c < corners; c++) {
     data.set(soup.positions.subarray(c * 3, c * 3 + 3), c * stride);
@@ -219,8 +232,8 @@ export function indexedTriangles(mesh: PolyMesh, shading: boolean | NormalShadin
     if (soup.tangents) data.set(soup.tangents.subarray(c * 4, c * 4 + 4), c * stride + tangentAt);
   }
   // The vertex of the mesh behind every corner, in the order `triangulate` writes them.
-  const cornerVertex = skin ? new Uint32Array(corners) : null;
-  if (skin && cornerVertex) {
+  const cornerVertex = skin || shapes ? new Uint32Array(corners) : null;
+  if (cornerVertex) {
     const local: number[] = [];
     let at = 0;
     for (const face of mesh.faces) {
@@ -230,7 +243,8 @@ export function indexedTriangles(mesh: PolyMesh, shading: boolean | NormalShadin
     }
     for (let c = 0; c < corners; c++) {
       const v = cornerVertex[c];
-      for (let k = 0; k < 4; k++) {
+      if (shapes) data[(c + 1) * stride - 1] = v;
+      for (let k = 0; skin && k < 4; k++) {
         data[c * stride + base + k] = skin.joints[v * 4 + k];
         data[c * stride + base + 4 + k] = skin.weights[v * 4 + k];
       }
@@ -269,6 +283,15 @@ export function indexedTriangles(mesh: PolyMesh, shading: boolean | NormalShadin
   });
   const result: IndexedTriangles = uvs ? { positions, normals, uvs, indices } : { positions, normals, indices };
   if (tangents) result.tangents = tangents;
+  if (shapes) {
+    result.targets = shapes.map(({ offsets }) => {
+      const target = new Float32Array(order.length * 3);
+      order.forEach((c, i) => {
+        for (let k = 0; k < 3; k++) target[i * 3 + k] = offsets[cornerVertex![c] * 3 + k];
+      });
+      return target;
+    });
+  }
   if (joints && skinWeights) return { ...result, joints, skinWeights };
   return result;
 }

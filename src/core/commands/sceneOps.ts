@@ -16,6 +16,7 @@ import { checkMesh } from '../mesh/check';
 import { flipFaces } from '../mesh/ops/flip';
 import { carried } from '../mesh/ops/types';
 import { meshStats, polyMeshSchema } from '../mesh/polymesh';
+import { linearPart, turnedShapes } from '../mesh/shapeKeys';
 import { createPrimitive, primitiveShape, primitiveTypes } from '../mesh/primitives';
 import { relativeMatrix, type Mat } from '../modifiers/boolean';
 import { applyModifier, evaluateObject, initModifiers } from '../modifiers/evaluate';
@@ -265,7 +266,7 @@ function mirrorObject(obj: SceneObject, axis: number, pivot: Vec3): Pick<SceneOb
   });
   return {
     transform: mirrorTransform(obj.transform, axis, pivot, l),
-    mesh: flipAll({ ...obj.mesh, positions }),
+    mesh: flipAll({ ...obj.mesh, positions, ...turnedShapes(obj.mesh, [0, 1, 2].flatMap((r) => [0, 1, 2].map((c) => (r !== c ? 0 : r === l ? -1 : 1)))) }),
     modifiers,
   };
 }
@@ -399,7 +400,7 @@ export const sceneOpsCommands = [
           positions[i + 1] = tidy(v[1]);
           positions[i + 2] = tidy(v[2]);
         }
-        const mesh: PolyMesh = { ...obj.mesh, positions };
+        const mesh: PolyMesh = { ...obj.mesh, positions, ...turnedShapes(obj.mesh, linearPart(m)) };
         // Not withTransform: the object does not turn in the world, the mesh takes over what the transform loses,
         // so a world-space array offset is still the same world vector (its local form changes exactly like the mesh).
         changed.push({ ...obj, transform: kept, mesh: determinant(m) < 0 ? flipAll(mesh) : mesh });

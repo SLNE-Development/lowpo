@@ -8,7 +8,7 @@
 // Floats are stored as float32 and read back rounded to 7 significant digits (0.1 stays 0.1; ~0.1 mm at 1 km).
 // Values beyond the float32 range are clamped when written (NaN becomes 0), so a saved file never holds infinity.
 import { repairWeights } from './rig/weights';
-import type { Edge, InstanceItem, MeshWeights, PolyMesh } from './types';
+import type { Edge, InstanceItem, MeshWeights, PolyMesh, ShapeKey } from './types';
 
 const CHUNK = 0x8000;
 
@@ -102,7 +102,35 @@ export function encodeMesh(mesh: PolyMesh): Record<string, unknown> {
   if (mesh.sharp) out.sh = packIndices(mesh.sharp.flat(), wide);
   if (mesh.weights) out.w = encodeWeights(mesh.weights);
   if (mesh.faceMaterials) out.fm = encodeFaceMaterials(mesh.faceMaterials);
+  if (mesh.shapes) out.sk = mesh.shapes.map(encodeShape);
   return out;
+}
+
+/** A shape key: `{ "n": name, "v": value, "i": <uint32 moved vertices>, "o": <float32 xyz of each> }`. */
+function encodeShape({ name, value, offsets }: ShapeKey): Record<string, unknown> {
+  const moved: number[] = [];
+  const values: number[] = [];
+  for (let v = 0; v * 3 < offsets.length; v++) {
+    const [x, y, z] = [offsets[v * 3], offsets[v * 3 + 1], offsets[v * 3 + 2]];
+    if (x === 0 && y === 0 && z === 0) continue;
+    moved.push(v);
+    values.push(x, y, z);
+  }
+  return { n: name, v: value, i: packIndices(moved, true), o: floats(values) };
+}
+
+/** Whether names, values and lengths make sense is left to the mesh schema. */
+function decodeShape(raw: unknown, count: number): ShapeKey {
+  const s = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
+  const moved = readIndices(s.i, true, 'shape key vertices');
+  const values = readFloats(s.o, 'shape key offsets');
+  if (values.length !== moved.length * 3) throw new Error('shape key offsets do not match their vertices');
+  const offsets = new Array<number>(count * 3).fill(0);
+  moved.forEach((v, i) => {
+    if (v >= count) throw new Error('a shape key names a vertex that does not exist');
+    for (let k = 0; k < 3; k++) offsets[v * 3 + k] = values[i * 3 + k];
+  });
+  return { name: s.n as string, value: s.v as number, offsets };
 }
 
 // Skin weights: { "b": [bone ids], "n": <uint8 influences per vertex>, "i": <uint16 bone indices>, "w": <float32 weights> }.
@@ -220,6 +248,7 @@ export function decodeMesh(value: Record<string, unknown>): PolyMesh {
     ...(value.se !== undefined ? { seams: readPairs(value.se, wide, 'mesh seams') } : {}),
     ...(value.sh !== undefined ? { sharp: readPairs(value.sh, wide, 'mesh sharp edges') } : {}),
     ...(value.fm !== undefined ? { faceMaterials: decodeFaceMaterials(value.fm, faces.length) } : {}),
+    ...(Array.isArray(value.sk) ? { shapes: value.sk.map((s) => decodeShape(s, positions.length / 3)) } : {}),
   };
   if (value.uv === undefined) return { positions, faces, ...marks };
   const flat = readFloats(value.uv, 'mesh uvs');

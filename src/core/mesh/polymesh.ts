@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { PolyMesh, Vec3 } from '../types';
 import { asShading, cornerNormals, needsCornerNormals, newell, vertexNormals as oldVertexNormals, type NormalShading } from './normals';
+import { repairShapes } from './shapeKeys';
 import { soupTangents } from './tangents';
 import { markedEdges } from './topology';
 
@@ -13,6 +14,7 @@ export const polyMeshSchema = z
     seams: z.array(z.tuple([z.number(), z.number()])).optional(),
     sharp: z.array(z.tuple([z.number(), z.number()])).optional(),
     faceMaterials: z.array(z.string().nullable()).optional(),
+    shapes: z.array(z.object({ name: z.string(), value: z.number().default(0), offsets: z.array(z.number()) })).optional(),
   })
   .superRefine((m, ctx) => {
     if (m.positions.length % 3 !== 0) {
@@ -42,9 +44,10 @@ export const polyMeshSchema = z
   })
   // Marked edges that are none are dropped rather than refusing the file.
   .transform((m) => {
-    if (!m.seams && !m.sharp) return m;
-    const { seams, sharp, ...mesh } = m;
-    return { ...mesh, ...markedEdges(mesh.faces, { seams, sharp }) };
+    if (!m.seams && !m.sharp && !m.shapes) return m;
+    const { seams, sharp, shapes: given, ...mesh } = m;
+    const shapes = given && repairShapes(given, mesh.positions.length / 3);
+    return { ...mesh, ...markedEdges(mesh.faces, { seams, sharp }), ...(shapes ? { shapes } : {}) };
   });
 
 /** Unit face normal via Newell's method (robust for n-gons). */

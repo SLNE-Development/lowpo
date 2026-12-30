@@ -156,7 +156,7 @@ const HUMAN_POSES: Readonly<Record<string, Named>> = {
   arms_up: turns({ ...BODY, ...ARMS, LeftShoulder: [0, 0, 25], RightShoulder: [0, 0, -25], LeftUpperArm: [0, 0, 55], RightUpperArm: [0, 0, -55] }),
   arms_forward: turns({ ...BODY, ...ARMS, LeftUpperArm: [85, 0, 0], RightUpperArm: [85, 0, 0] }),
   walk_left: WALK,
-  run_left: turns({ ...BODY, ...trunk([5, 0, 0]), ...hanging(72, -45, 45, 85), LeftUpperLeg: [-65, 0, 0], LeftLowerLeg: [80, 0, 0], RightUpperLeg: [25, 0, 0], RightLowerLeg: [45, 0, 0], RightFoot: [25, 0, 0] }),
+  run_left: turns({ ...BODY, ...trunk([5, 0, 0]), ...hanging(72, -40, 40, 85), LeftUpperLeg: [-65, 0, 0], LeftLowerLeg: [80, 0, 0], RightUpperLeg: [25, 0, 0], RightLowerLeg: [45, 0, 0], RightFoot: [25, 0, 0] }),
   sit: turns({ ...BODY, ...hanging(70, 20, 20, 40), LeftUpperLeg: [-88, 0, 0], RightUpperLeg: [-88, 0, 0], LeftLowerLeg: [86, 0, 0], RightLowerLeg: [86, 0, 0] }),
   squat: { ...turns({ ...BODY, ...trunk([10, 0, 0]), ...hanging(20, 0, 0, 10), LeftUpperArm: [75, 0, 0], RightUpperArm: [75, 0, 0], LeftUpperLeg: [-110, 0, 0], RightUpperLeg: [-110, 0, 0], LeftLowerLeg: [130, 0, 0], RightLowerLeg: [130, 0, 0], LeftFoot: [-20, 0, 0], RightFoot: [-20, 0, 0] }), Hips: { position: [0, -0.6, -0.26] } },
   leg_raise_left: turns({ ...BODY, ...hanging(70), LeftUpperLeg: [-95, 0, 0], LeftLowerLeg: [40, 0, 0] }),

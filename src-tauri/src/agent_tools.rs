@@ -66,8 +66,17 @@ const TOOL_LIMITS: [(&[&str], Duration); 4] = [
   ),
   // Baking and converting whole folders of models run for minutes on dense scenes.
   (&["bake_ao", "bake_normal", "document_convert_models"], Duration::from_secs(600)),
-  // Pictures of many files.
-  (&["image_contact_sheet", "image_findings"], Duration::from_secs(1800)),
+  // Pictures, checks and repairs of many files.
+  (
+    &[
+      "image_contact_sheet",
+      "image_findings",
+      "model_check",
+      "model_check_assembly",
+      "model_fix",
+    ],
+    Duration::from_secs(1800),
+  ),
 ];
 
 /// How long an MCP call of a frontend tool may take.

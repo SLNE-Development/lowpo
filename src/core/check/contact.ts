@@ -234,7 +234,8 @@ function depthOf(s: CheckScene, topo: Topology, a: Part, b: Part): number {
       deepest = Math.max(deepest, Math.sqrt(near));
     }
   }
-  if (deepest > 0) return deepest;
+  // A corner on the surface of the other part says nothing about the depth.
+  if (deepest > 1e-4) return deepest;
   // Straight through, like two crossed bars: the shortest way out along one of their faces.
   let least = Infinity;
   const tried = new Set<string>();

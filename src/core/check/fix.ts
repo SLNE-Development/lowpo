@@ -293,6 +293,10 @@ class Fixer {
       if (list) list.push(t);
       else members.set(r, [t]);
     }
+    /** The largest triangle speaks for its area: a sliver without direction may come first. */
+    const speakers = new Map<number, number>();
+    for (const [r, list] of members) speakers.set(r, list.reduce((best, t) => (s.area[t] > s.area[best] ? t : best)));
+    const isClear = (r: number) => s.clear[speakers.get(r)!] === 1;
 
     interface Contact {
       a: number;
@@ -323,7 +327,8 @@ class Fixer {
     // What the model stands on is never seen, and lifting it would push it into the ground.
     let standing = 0;
     for (const [key, c] of contacts) {
-      if (s.n[c.a * 3 + 1] > -0.999 || s.p[c.a * 9 + 1] > s.min[1] + 2 * lift) continue;
+      const t = speakers.get(c.a)!;
+      if (s.n[t * 3 + 1] > -0.999 || s.p[t * 9 + 1] > s.min[1] + 2 * lift) continue;
       standing += c.conflict;
       contacts.delete(key);
     }
@@ -333,10 +338,9 @@ class Fixer {
     const below = new Map<number, { on: number; need: number; conflict: boolean }[]>();
     for (const c of contacts.values()) {
       const distance = c.ahead / c.area;
-      const clear = (r: number) => (s.clear[r] ? 1 : 0);
       const [sa, sb] = [size.get(c.a)!, size.get(c.b)!];
       // The front one stays in front. In one plane glass lies on what is solid and the smaller face on the larger one.
-      const bUp = Math.abs(distance) > 1e-5 ? distance > 0 : clear(c.a) !== clear(c.b) ? clear(c.b) > 0 : Math.abs(sa - sb) > 1e-9 * (sa + sb) ? sb < sa : true;
+      const bUp = Math.abs(distance) > 1e-5 ? distance > 0 : isClear(c.a) !== isClear(c.b) ? isClear(c.b) : Math.abs(sa - sb) > 1e-9 * (sa + sb) ? sb < sa : true;
       const [up, on] = bUp ? [c.b, c.a] : [c.a, c.b];
       const conflict = c.conflict >= limits.coplanarArea;
       const d = Math.abs(distance);
@@ -357,11 +361,11 @@ class Fixer {
           skipped.add(`${r}|${on}`);
           continue;
         }
-        const under = this.options.mode === 'lift' || s.clear[r] ? rise(on) : (rise(on), 0);
+        const under = this.options.mode === 'lift' || isClear(r) ? rise(on) : (rise(on), 0);
         if (need + under > 1e-9) most = Math.max(most, need + under);
       }
       open.delete(r);
-      if (this.options.mode === 'cut' && !s.clear[r]) most = 0;
+      if (this.options.mode === 'cut' && !isClear(r)) most = 0;
       if (!canMove(r)) most = 0;
       height.set(r, most);
       return most;
@@ -370,7 +374,7 @@ class Fixer {
 
     if (this.options.mode === 'cut') {
       const under = new Set<string>();
-      for (const [up, list] of below) for (const { on, conflict } of list) if (conflict && !s.clear[up] && !skipped.has(`${up}|${on}`)) under.add(`${up}|${on}`);
+      for (const [up, list] of below) for (const { on, conflict } of list) if (conflict && !isClear(up) && !skipped.has(`${up}|${on}`)) under.add(`${up}|${on}`);
       const cutters = new Map<number, { by: number; polygon: Polygon }[]>();
       for (const { a, b, polygon } of shared) {
         const [ra, rb] = [areas.find(a), areas.find(b)];
@@ -589,6 +593,8 @@ class Fixer {
       const edit = new MeshEdit(mesh);
       const out: typeof edit.faces = [];
       let changed = false;
+      // New vertices on the edges of the old mesh: the faces on both sides share them, so that the mesh stays joined.
+      const onEdges = new Map<string, { p: Vec3; v: number }[]>();
       edit.faces.forEach((entry, f) => {
         const cut = left.get(`${index}|${f}`);
         const places = placesOf(index, f);
@@ -603,8 +609,15 @@ class Fixer {
         const vertexAt = (p: Vec3): number => {
           const known = vertices.find((x) => near(x.p, p));
           if (known) return known.v;
-          const point = local.point(p);
-          const v = edit.vertex(point, locate(mesh, mesh.faces[f], point));
+          const side = places.findIndex((a, i) => along(placeAt(a), placeAt(places[(i + 1) % places.length]), p) >= 0);
+          const shared = side < 0 ? undefined : edgeKey(mesh.faces[f][side], mesh.faces[f][(side + 1) % places.length]);
+          const there = shared === undefined ? [] : (onEdges.get(shared) ?? []);
+          let v = there.find((x) => near(x.p, p))?.v;
+          if (v === undefined) {
+            const point = local.point(p);
+            v = edit.vertex(point, locate(mesh, mesh.faces[f], point));
+            if (shared !== undefined) onEdges.set(shared, [...there, { p, v }]);
+          }
           vertices.push({ p, v });
           return v;
         };
@@ -715,12 +728,9 @@ export function compareLook(before: CheckScene, after: CheckScene, tolerance: nu
     const name = (s: CheckScene, t: number) => s.materials[s.material[t]].name;
     let same = Math.abs(ta - tb) <= reach && name(before, a) === name(after, b);
     // Where two faces flickered, either of them is what was there.
-    for (let at = ta, n = 0; !same && n < 8 && Math.abs(ta - tb) <= reach; n++) {
-      const next = before.bvh.nearest(ox, oy, oz, d[0], d[1], d[2], at + 1e-9, ta + reach);
-      if (next < 0) break;
-      at = before.bvh.lastDistance;
-      same = name(before, next) === name(after, b);
-      if (at - ta < 1e-9) break;
+    if (!same && Math.abs(ta - tb) <= reach) {
+      const hits = before.bvh.all(ox, oy, oz, d[0], d[1], d[2], ta - 1e-7);
+      for (let k = 0; k < hits.count && hits.distance[k] <= ta + reach && !same; k++) same = name(before, hits.triangle[k]) === name(after, b);
     }
     if (!same) changed++;
   }

@@ -3,14 +3,15 @@ import { fileExtension } from '../batch/load';
 import { decodeText, readModel, type FileTaskEnv, type FileTaskInput } from '../batch/run';
 import { parseProject, serializeProject } from '../project';
 import { createDoc } from '../state';
+import { initModifiers } from '../modifiers/evaluate';
 import type { DocState } from '../types';
-import type { Finding } from './finding';
 import { fixDocument, type FixOptions, type FixReport } from './fix';
 import type { CheckOptions } from './options';
 import { checkDocument, type CheckResult } from './run';
 
 export async function checkFileTask(input: FileTaskInput, options: CheckOptions, env: FileTaskEnv): Promise<CheckResult> {
   const { state } = await readModel(input, env.importer);
+  await initModifiers();
   return checkDocument(state, input.path, options);
 }
 
@@ -18,6 +19,8 @@ export interface FixTaskParams {
   fix: FixOptions;
   /** The check before and after the repair. */
   check: CheckOptions;
+  /** Return the new content of the file. */
+  write: boolean;
 }
 
 export interface FixTaskResult {
@@ -26,7 +29,7 @@ export interface FixTaskResult {
   look: { rays: number; changed: number };
   before: CheckResult;
   after: CheckResult;
-  /** The new content of the file; only when something changed. */
+  /** The new content of the file; only when something changed and `write` was set. */
   text?: string;
 }
 
@@ -44,20 +47,9 @@ export async function fixFileTask(input: FileTaskInput, params: FixTaskParams, e
   const format = fileExtension(input.path);
   if (format !== 'lowpo' && format !== 'obj') throw new Error(`.${format} files cannot be repaired in place: open the file, run model.fix on the document and export it again`);
   const { name, state } = format === 'lowpo' ? parseProject(await decodeText(input.bytes)) : await readModel(input, env.importer);
+  await initModifiers();
   const { state: next, report, look } = fixDocument(state, params.fix);
   const before = checkDocument(state, input.path, params.check);
   if (next === state) return { changed: false, report, look, before, after: before };
-  return { changed: true, report, look, before, after: checkDocument(next, input.path, params.check), text: await written(input, name, next, env) };
-}
-
-/** How many findings and how much area per rule. */
-export function countFindings(findings: readonly Finding[]): Record<string, { findings: number; high: number; area?: number }> {
-  const out: Record<string, { findings: number; high: number; area?: number }> = {};
-  for (const f of findings) {
-    const entry = (out[f.rule] ??= { findings: 0, high: 0 });
-    entry.findings++;
-    if (f.severity === 'high') entry.high++;
-    if (f.area !== undefined) entry.area = Math.round(((entry.area ?? 0) + f.area) * 1e4) / 1e4;
-  }
-  return out;
+  return { changed: true, report, look, before, after: checkDocument(next, input.path, params.check), ...(params.write ? { text: await written(input, name, next, env) } : {}) };
 }

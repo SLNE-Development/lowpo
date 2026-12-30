@@ -208,6 +208,27 @@ const rows: Row[] = [
   // The rails of the front edge run along the front face, so it moves; the UVs stay as they are.
   { command: 'mesh.slide', carries: true, sameCorners: true, apply: edit('edge', [[6, 7]], 'mesh.slide', { factor: 0.5 }), seams: 2, sharp: 2 },
   { command: 'mesh.transform', carries: true, sameCorners: true, apply: edit('face', [4], 'mesh.transform', { translate: [0, 1, 0] }), seams: 2, sharp: 2 },
+  // A second marked cube shares four planes with the first.
+  {
+    command: 'model.fix', carries: true, note: 'lift',
+    apply: async (id) => {
+      await crossingCube();
+      await run('model.fix', { rules: ['coplanar'] });
+      return id;
+    },
+    seams: 2, sharp: 2, steps: 3,
+  },
+  {
+    command: 'model.fix', carries: true, note: 'cut', linear: true,
+    apply: async (id) => {
+      await crossingCube();
+      await run('model.fix', { rules: ['coplanar'], mode: 'cut' });
+      return id;
+    },
+    // The covered half of the seam goes with the faces on both its sides; the sharp edge is halved and stays, because
+    // the underside is not cut.
+    seams: 2, sharp: 3, steps: 3,
+  },
   { command: 'mesh.flip_normals', carries: true, apply: edit('face', [4], 'mesh.flip_normals'), seams: 2, sharp: 2, linear: true },
   {
     command: 'mesh.fill', carries: true,
@@ -394,6 +415,7 @@ const others = ids(`
   import.file
   instances.add instances.list instances.select instances.set instances.remove instances.paint
   image.capture image.contact_sheet image.findings image.turntable image.flicker_test view.set_culling
+  model.check model.check_assembly
   instances.evaluate instances.add_motion instances.clear_animation
   job.status job.cancel
   jobs.list jobs.clear_finished
@@ -523,7 +545,8 @@ function weighted(id: string): void {
 describe.each(rows.map((row) => [`${row.command}${row.note ? ` (${row.note})` : ''}`, row] as const))('weights: %s', (_, row) => {
   it('stores weights that fit the vertices, survive save and reopen, and come back with undo', async () => {
     // The setup of the bridge row replaces the mesh by hand (two joined cubes), so the weights are gone before the command runs.
-    if (row.command === 'mesh.bridge') return;
+    // Nothing is cut out of a bound mesh.
+    if (row.command === 'mesh.bridge' || (row.command === 'model.fix' && row.note === 'cut')) return;
     const id = await add();
     weighted(id);
     const before = state().objects[id].mesh;

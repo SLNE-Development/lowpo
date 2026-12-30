@@ -2,6 +2,11 @@
 // `workbench.en.ts` has to provide the same keys.
 
 export const workbenchDe = {
+  culling: {
+    menu: 'Rückseiten',
+    modes: { none: 'Wie Vorderseiten', back: 'Ausblenden (wie im Spiel)', red: 'Rot färben' },
+    action: (mode: string) => `Rückseiten: ${mode}`,
+  },
   theme: 'Farbthema',
   darkTheme: 'Wenn das System dunkel ist',
   lightTheme: 'Wenn das System hell ist',

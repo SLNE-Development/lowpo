@@ -427,6 +427,14 @@ fn file_import_and_open_forward_the_document() {
   let faces = Mock::new();
   assert!(!call(&faces, "file_import", json!({ "path": nodes, "materials": "faces" })).is_error);
   assert_eq!(params_of(&faces, "import.file")["materials"], "faces");
+  // An .obj comes with its path, from which the editor reads the .mtl.
+  let obj = dir.file("wall.obj", [9u8; 4]);
+  for tool in ["file_import", "scene_place_model"] {
+    let mock = Mock::new();
+    assert!(!call(&mock, tool, json!({ "path": obj })).is_error);
+    assert_eq!(params_of(&mock, "import.file")["path"], json!(obj));
+  }
+
   let message = error_of(&call(&mock, "file_import", json!({ "path": nodes, "hierarchy": "bones" })));
   assert!(message.contains("\"hierarchy\" must be"), "{message}");
 

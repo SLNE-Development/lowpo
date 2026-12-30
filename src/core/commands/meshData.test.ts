@@ -362,6 +362,22 @@ const rows: Row[] = [
   { command: 'uv.pack', apply: on('uv.pack', (objectId) => ({ objectId })), seams: 2, sharp: 2, uvs: 'rewritten' },
   { command: 'uv.transform', apply: on('uv.transform', (objectId) => ({ objectId, rotate: 90 })), seams: 2, sharp: 2, uvs: 'rewritten' },
   { command: 'uv.clear', apply: on('uv.clear', (objectId) => ({ objectId })), seams: 2, sharp: 2, uvs: 'removed' },
+  { command: 'uv.project_world', apply: on('uv.project_world', (id) => ({ ids: [id], metersPerTile: 0.7 })), seams: 2, sharp: 2, uvs: 'rewritten' },
+  { command: 'uv.set_density', apply: on('uv.set_density', (id) => ({ ids: [id], metersPerTile: 0.7 })), seams: 2, sharp: 2, uvs: 'rewritten' },
+  { command: 'uv.align_faces', apply: on('uv.align_faces', (id) => ({ ids: [id], direction: [1, 1, 1] })), seams: 2, sharp: 2, uvs: 'rewritten' },
+  { command: 'colors.fill', sameUvs: true, apply: on('colors.fill', (id) => ({ ids: [id], color: '#ff0000' })), seams: 2, sharp: 2 },
+  { command: 'colors.gradient', sameUvs: true, apply: on('colors.gradient', (id) => ({ ids: [id], colors: ['#000000', '#ffffff'] })), seams: 2, sharp: 2 },
+  { command: 'colors.bake_ao', sameUvs: true, apply: on('colors.bake_ao', (id) => ({ ids: [id], mode: 'replace', strength: 0.5, samples: 8 })), seams: 2, sharp: 2, steps: 0 },
+  {
+    command: 'colors.clear', sameUvs: true,
+    apply: async (id) => {
+      await run('colors.fill', { ids: [id], color: '#ff0000' });
+      return on('colors.clear', () => ({ ids: [id] }))(id);
+    },
+    seams: 2,
+    sharp: 2,
+    steps: 2,
+  },
   // These three change the marks by design; the UVs and everything else stay.
   { command: 'mesh.mark_seam', note: 'one more edge', sameUvs: true, apply: edit('edge', [[0, 1]], 'mesh.mark_seam'), seams: 3, sharp: 2 },
   { command: 'mesh.mark_sharp', note: 'the four edges of a face, two already marked', sameUvs: true, apply: edit('face', [0], 'mesh.mark_sharp'), seams: 2, sharp: 4 },
@@ -424,6 +440,15 @@ const cuboidWriters = ids(`
 `);
 
 /**
+ * Commands that need images, which this editor cannot decode. They write UVs, face materials or vertex colours with the
+ * helpers of the rows above (`withUvs`, `withFaceMaterials`, `withColors`); surfaceUv/Atlas/Bake/Colors.test.ts run them.
+ */
+const surfaceWriters = ids(`
+  uv.place_image uv.check_text uv.trim_apply material.bake_atlas material.make_palette bake.transfer bake.proxy
+  bake.wear bake.batch colors.paint materials.library_apply materials.replace_in_files texture.generate_pattern
+`);
+
+/**
  * Commands that cannot lose data of a mesh: they read, select, set other properties, create new meshes (from
  * parameters, files or copies) or place or swap whole meshes. Every command is named, so that a new one has
  * to be looked at.
@@ -483,7 +508,8 @@ const others = ids(`
   scene.set_parent scene.add_empty scene.select_hierarchy
   texture.add texture.remove texture.rename texture.normal_from_height texture.list texture.get texture.link
   texture.unlink texture.add_from_library texture.set_animation texture.export
-  uv.get
+  uv.get uv.density uv.density_map uv.trim_define uv.trim_list uv.trim_template
+  colors.get scene.add_decal texture.check_tiling materials.library_save materials.overview
   view.set_tool view.set_shading view.screenshot view.get_camera view.set_camera view.set_view view.frame
   view.get_preview view.set_preview view.set_projection view.set_angle view.save_angle view.delete_angle
   view.set_renderer view.survey view.visible_objects
@@ -657,7 +683,7 @@ describe('syncing', () => {
 
 describe('the table', () => {
   it('has a row for every command that can write a mesh', () => {
-    const listed = [...new Set(rows.map((row) => row.command)), ...cuboidWriters, ...others];
+    const listed = [...new Set(rows.map((row) => row.command)), ...cuboidWriters, ...surfaceWriters, ...others];
     expect([...commandsById.keys()].filter((id) => !listed.includes(id))).toEqual([]);
     // Each in one place, and no name that no command has (any more).
     expect(listed.filter((id, i) => listed.indexOf(id) !== i)).toEqual([]);

@@ -2,6 +2,7 @@
 // Operations build bare meshes (positions and faces) and only say where every new vertex and face comes
 // from (`MeshSources`); `carry` does the rest. DOM-free.
 import type { Edge, FaceSelections, MeshWeights, PolyMesh, Vec3 } from '../types';
+import { colorStep, whiteColors } from './cornerColors';
 import { triangulateFace } from './polymesh';
 import { markedEdges, markNames, type EdgeMarks } from './topology';
 
@@ -170,13 +171,16 @@ export function carry(before: PolyMesh, result: PolyMesh, sources: () => MeshSou
   const old = before.faceMaterials;
   const materials = old !== undefined && (result.faceMaterials === undefined || result.faceMaterials === old || result.faceMaterials.length !== result.faces.length);
   const selections = before.selections !== undefined && (result.selections === undefined || result.selections === before.selections);
-  if (!uvs && !weights && !materials && !selections && !before.seams && !before.sharp) return result;
+  // And vertex colours: no operation writes them, so what fits neither is the old mesh's.
+  const colors = before.colors !== undefined && (result.colors === undefined || result.colors === before.colors || result.colors.length !== result.faces.length);
+  if (!uvs && !weights && !materials && !selections && !colors && !before.seams && !before.sharp) return result;
   const from = sources();
   return {
     ...result,
     ...(selections ? { selections: carriedSelections(before.selections, kinOf(from)) } : {}),
     ...(materials ? { faceMaterials: carriedMaterials(old, result, kinOf(from)) } : {}),
-    ...(uvs ? { uvs: carriedUvs(before, result, from) } : {}),
+    ...(uvs ? { uvs: carriedCorners(before.uvs!, 2, 0, before, result, from) } : {}),
+    ...(colors ? { colors: carriedCorners(before.colors!, 4, 1, before, result, from) } : {}),
     ...(weights ? { weights: carriedWeights(before.weights!, from) } : {}),
     ...carriedMarks(before, result, from, edgeOverrides),
   };
@@ -262,27 +266,24 @@ function carriedMarks(before: PolyMesh, result: PolyMesh, { vertices, remap }: M
   return markedEdges(result.faces, marks);
 }
 
-function carriedUvs(before: PolyMesh, result: PolyMesh, { vertices, faces, remap }: MeshSources): readonly (readonly number[])[] {
-  const old = before.uvs!;
-
-  /** The UV vertex w of the result has in old face f, if that face holds all its sources. */
-  const inFace = (f: number, w: number): [number, number] | undefined => {
+/** Corner data `old` of `before` (`width` numbers per corner: UVs or colours) on the result; `blank` is what a corner gets that nothing answers for. */
+function carriedCorners(old: readonly (readonly number[])[], width: number, blank: number, before: PolyMesh, result: PolyMesh, { vertices, faces, remap }: MeshSources): readonly (readonly number[])[] {
+  /** The values vertex w of the result has in old face f, if that face holds all its sources. */
+  const inFace = (f: number, w: number): readonly number[] | undefined => {
     const face = before.faces[f];
     if (remap) {
       const corner = face.findIndex((v) => remap[v] === w);
-      if (corner !== -1) return [old[f][corner * 2], old[f][corner * 2 + 1]];
+      if (corner !== -1) return old[f].slice(corner * width, (corner + 1) * width);
     }
-    let u = 0;
-    let v = 0;
+    const sum = new Array<number>(width).fill(0);
     for (const [source, factor] of vertices[w].from) {
       const corner = face.indexOf(source);
       if (corner === -1) return undefined;
       // A single source is copied, not multiplied, so it stays exactly what it was.
-      if (factor === 1) return [old[f][corner * 2], old[f][corner * 2 + 1]];
-      u += old[f][corner * 2] * factor;
-      v += old[f][corner * 2 + 1] * factor;
+      if (factor === 1) return old[f].slice(corner * width, (corner + 1) * width);
+      for (let k = 0; k < width; k++) sum[k] += old[f][corner * width + k] * factor;
     }
-    return [u, v];
+    return tidied(sum, width);
   };
 
   let adjacency: ReturnType<typeof neighbourhood> | undefined;
@@ -303,8 +304,7 @@ function carriedUvs(before: PolyMesh, result: PolyMesh, { vertices, faces, remap
       uv = [];
       for (const w of face) {
         // A vertex on another surface too (boolean) is looked up where it lies on this face.
-        const value = inFace(f, w) ?? mix(old[f], before.faces[f], locate(before, before.faces[f], at(result.positions, w)));
-        uv.push(value[0], value[1]);
+        uv.push(...(inFace(f, w) ?? mix(old[f], width, before.faces[f], locate(before, before.faces[f], at(result.positions, w)))));
       }
     } else {
       const { facesAt, resultFaces } = surroundings();
@@ -317,9 +317,9 @@ function carriedUvs(before: PolyMesh, result: PolyMesh, { vertices, faces, remap
       const known = [...candidates].map((g) => ({ g, count: face.filter((w) => inFace(g, w)).length })).sort((a, b) => b.count - a.count);
       uv = [];
       for (const w of face) {
-        let value: [number, number] | undefined;
+        let value: readonly number[] | undefined;
         for (const { g } of known) if ((value = inFace(g, w))) break;
-        uv.push(value?.[0] ?? 0, value?.[1] ?? 0);
+        for (let k = 0; k < width; k++) uv.push(value?.[k] ?? blank);
       }
     }
     unchanged = false;
@@ -328,16 +328,17 @@ function carriedUvs(before: PolyMesh, result: PolyMesh, { vertices, faces, remap
   return unchanged ? old : out;
 }
 
-function mix(uv: readonly number[], face: readonly number[], from: Blend): [number, number] {
-  let u = 0;
-  let v = 0;
+function mix(values: readonly number[], width: number, face: readonly number[], from: Blend): number[] {
+  const sum = new Array<number>(width).fill(0);
   for (const [source, factor] of from) {
     const corner = face.indexOf(source);
-    u += uv[corner * 2] * factor;
-    v += uv[corner * 2 + 1] * factor;
+    for (let k = 0; k < width; k++) sum[k] += values[corner * width + k] * factor;
   }
-  return [u, v];
+  return tidied(sum, width);
 }
+
+/** Blended colours stay in the steps they are stored in; UVs are kept as they come out. */
+const tidied = (values: number[], width: number): number[] => (width === 4 ? values.map(colorStep) : values);
 
 function neighbourhood(before: PolyMesh, result: PolyMesh) {
   const facesAt: number[][] = [];
@@ -395,6 +396,7 @@ export function concatMeshes(meshes: readonly PolyMesh[]): PolyMesh {
     positions,
     faces,
     ...(anyMaterials ? { faceMaterials: meshes.flatMap((m) => m.faceMaterials ?? new Array<null>(m.faces.length).fill(null)) } : {}),
+    ...(meshes.some((m) => m.colors) ? { colors: meshes.flatMap((m) => m.colors ?? whiteColors(m)) } : {}),
     ...(anyUvs ? { uvs } : {}),
     ...(marks.seams.length > 0 ? { seams: marks.seams } : {}),
     ...(marks.sharp.length > 0 ? { sharp: marks.sharp } : {}),
@@ -442,7 +444,7 @@ const sameStored = (a: number, b: number): boolean => Math.abs(a - b) <= 1e-6 * 
  * script or an agent): while faces and positions are the same, marked edges stay, and UVs if it brings none.
  */
 export function keepData(old: PolyMesh, next: PolyMesh): PolyMesh {
-  if (!old.seams && !old.sharp && !old.weights && (!old.selections || next.selections) && (!old.uvs || next.uvs) && (!old.faceMaterials || next.faceMaterials)) return next;
+  if (!old.seams && !old.sharp && !old.weights && (!old.selections || next.selections) && (!old.uvs || next.uvs) && (!old.colors || next.colors) && (!old.faceMaterials || next.faceMaterials)) return next;
   const same =
     old.positions.length === next.positions.length &&
     old.faces.length === next.faces.length &&
@@ -453,5 +455,6 @@ export function keepData(old: PolyMesh, next: PolyMesh): PolyMesh {
   const weights = next.weights ?? old.weights;
   const faceMaterials = next.faceMaterials ?? old.faceMaterials;
   const selections = next.selections ?? old.selections;
-  return { ...next, ...(selections ? { selections } : {}), ...(faceMaterials ? { faceMaterials } : {}), ...(uvs ? { uvs } : {}), ...(old.seams ? { seams: old.seams } : {}), ...(old.sharp ? { sharp: old.sharp } : {}), ...(weights ? { weights } : {}) };
+  const colors = next.colors ?? old.colors;
+  return { ...next, ...(selections ? { selections } : {}), ...(faceMaterials ? { faceMaterials } : {}), ...(colors ? { colors } : {}), ...(uvs ? { uvs } : {}), ...(old.seams ? { seams: old.seams } : {}), ...(old.sharp ? { sharp: old.sharp } : {}), ...(weights ? { weights } : {}) };
 }

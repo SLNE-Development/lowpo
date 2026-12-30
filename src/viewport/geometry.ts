@@ -37,6 +37,7 @@ export class MeshGeometry {
     this.solid.setAttribute('normal', new BufferAttribute(soup.normals, 3));
     if (soup.uvs) this.solid.setAttribute('uv', new BufferAttribute(soup.uvs, 2));
     if (soup.tangents) this.solid.setAttribute('tangent', new BufferAttribute(soup.tangents, 4));
+    if (soup.colors) this.solid.setAttribute('color', new BufferAttribute(soup.colors, 4));
     this.solid.computeBoundingBox();
     this.solid.computeBoundingSphere();
   }

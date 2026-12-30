@@ -66,7 +66,7 @@ export function createExporter(ops: ImageOps = browserImageOps): ExportService {
 
 export function createImporter(ops: ImageOps = browserImageOps): ImportService {
   return {
-    async import({ format, name, base64, text, hierarchy, materials = 'split' }) {
+    async import({ format, name, base64, text, hierarchy, materials = 'split', files }) {
       const stem = fileStem(name) || 'Import';
       // Loaders throw all kinds of things on malformed files; callers get one clear sentence.
       const guarded = async (read: () => ImportedScene | Promise<ImportedScene>): Promise<ImportedScene> => {
@@ -78,7 +78,7 @@ export function createImporter(ops: ImageOps = browserImageOps): ImportService {
           throw new Error(`The ${format.toUpperCase()} file could not be read (it may be damaged or not a ${format.toUpperCase()} file): ${message}`);
         }
       };
-      if (format === 'obj') return guarded(() => parseObj(text ?? new TextDecoder().decode(fromBase64(base64 ?? '')), stem));
+      if (format === 'obj') return guarded(() => parseObj(text ?? new TextDecoder().decode(fromBase64(base64 ?? '')), stem, files));
       const bytes = base64 !== undefined ? fromBase64(base64) : new TextEncoder().encode(text ?? '');
       if (bytes.length === 0) throw new FileError('The file is empty');
       switch (format) {

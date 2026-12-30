@@ -201,7 +201,7 @@ pub fn native_tools() -> Vec<NativeTool> {
       description: "Import a file from disk into the document. A 3D model (.glb, .gltf, .obj, .stl, .ply, .fbx) \
         adds its meshes as new objects, with materials, embedded textures and the node hierarchy where the format \
         has them (nodes become groups or parent objects, see hierarchy), as one undo step; the new objects are \
-        selected. Only the one file is read: an .obj comes in without its .mtl (materials are created by name with default values), and a .gltf must be \
+        selected. An .obj brings its .mtl and the PNG, JPEG and WebP images that one names from the same folder; a .gltf must be \
         self-contained (use .glb otherwise). Triangle formats arrive as triangle meshes; FBX files are converted \
         to Y up and meters. An image (.png, .jpg, .jpeg, .webp) is added as a texture; put it on a material with \
         material_update { id, maps: { baseColor: textureId } }. Files up to 192 MB. Returns the ids and names of \
@@ -1224,6 +1224,10 @@ async fn file_import<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, S
     if let Some(materials) = materials {
       params["materials"] = json!(materials);
     }
+    // The editor reads the .mtl and its images from there.
+    if format == "obj" {
+      params["path"] = json!(path);
+    }
     frontend.call("import.file", with_document(params, document_id), FILE_TIMEOUT).await?
   };
 
@@ -1246,6 +1250,9 @@ async fn scene_place_model<F: Frontend>(frontend: &F, args: &Value) -> Result<Va
     params.insert("text".into(), json!(text));
   } else {
     params.insert("base64".into(), json!(files::encode_base64(&bytes)));
+    if format == "obj" {
+      params.insert("path".into(), json!(path));
+    }
   }
   let placed = frontend
     .call("import.file", with_document(Value::Object(params), document_id), FILE_TIMEOUT)

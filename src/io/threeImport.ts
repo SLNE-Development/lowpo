@@ -22,6 +22,14 @@ function plain(attribute: Attribute | undefined, size: number): ArrayLike<number
   return out;
 }
 
+/** Vertex colours (three keeps them linear) as r, g, b, a; a file may leave the alpha out. */
+function vertexColors(attribute: Attribute | undefined): Float32Array | null {
+  if (!attribute || attribute.itemSize < 3) return null;
+  const out = new Float32Array(attribute.count * 4);
+  for (let i = 0; i < attribute.count; i++) out.set([attribute.getX(i), attribute.getY(i), attribute.getZ(i), attribute.itemSize > 3 ? attribute.getW(i) : 1], i * 4);
+  return out;
+}
+
 const IDENTITY: Transform = { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] };
 
 /**
@@ -140,6 +148,7 @@ export function convertTree(root: Object3D, options: TreeOptions, walk?: (tree: 
     const positions = plain(geometry.attributes.position, 3)!;
     const indices = geometry.index ? geometry.index.array : null;
     const uvs = plain(geometry.attributes.uv, 2);
+    const colors = vertexColors(geometry.attributes.color);
     const materials = Array.isArray(node.material) ? node.material : [node.material];
     // Several materials: one object per material, from the geometry's groups.
     const byMaterial = new Map<number, { start: number; count: number }[]>();
@@ -170,7 +179,7 @@ export function convertTree(root: Object3D, options: TreeOptions, walk?: (tree: 
     if (byMaterial.size <= 1) {
       let converted = bake || skin ? undefined : shared.get(geometry);
       if (!converted) {
-        const input = { positions, indices, uvs, flipV: options.flipV, matrix: bake?.elements ?? null, weldKey };
+        const input = { positions, indices, uvs, colors, flipV: options.flipV, matrix: bake?.elements ?? null, weldKey };
         let result: ReturnType<typeof soupToPolyMesh> | null = null;
         const noted = options.polygons?.(node);
         if (noted !== undefined && noted !== null) {
@@ -205,7 +214,7 @@ export function convertTree(root: Object3D, options: TreeOptions, walk?: (tree: 
       for (const { start, count: length } of ranges) {
         for (let i = start; i < start + length; i++) joined.push(indices ? indices[i] : i);
       }
-      const result = soupToPolyMesh({ positions, indices: joined, uvs, flipV: options.flipV, matrix: bake?.elements ?? null, weldKey });
+      const result = soupToPolyMesh({ positions, indices: joined, uvs, colors, flipV: options.flipV, matrix: bake?.elements ?? null, weldKey });
       dropped += result.dropped;
       push(weighted(result), isSmooth, materials[materialIndex]);
     }

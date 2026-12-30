@@ -299,7 +299,7 @@ function addAssets(
  * unwrapping, so a mesh that differs in either is not the same asset. Marks are stored sorted and unique, so lists compare directly.
  */
 function sameMesh(a: AssetDef['mesh'], b: AssetDef['mesh']): boolean {
-  const key = (m: AssetDef['mesh']) => JSON.stringify([m.positions, m.faces, m.uvs ?? null, m.seams ?? null, m.sharp ?? null]);
+  const key = (m: AssetDef['mesh']) => JSON.stringify([m.positions, m.faces, m.uvs ?? null, m.seams ?? null, m.sharp ?? null, m.colors ?? null]);
   return a === b || key(a) === key(b);
 }
 

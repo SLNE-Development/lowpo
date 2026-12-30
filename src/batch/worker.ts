@@ -14,7 +14,7 @@ scope.onmessage = ({ data }) => {
   tail = tail.then(async () => {
     let reply: PoolReply;
     try {
-      reply = { id: data.id, ok: true, value: await fileTask(data.task)({ path: data.path, bytes: data.bytes }, data.params, env) };
+      reply = { id: data.id, ok: true, value: await fileTask(data.task)({ path: data.path, bytes: data.bytes, files: data.files }, data.params, env) };
     } catch (error) {
       reply = { id: data.id, ok: false, error: error instanceof Error ? error.message : String(error) };
     }

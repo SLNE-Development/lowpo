@@ -1,5 +1,6 @@
 // Spreads file tasks (core/batch/run.ts) over several workers. The main thread only reads the files and collects the
 // results; a file that fails, hangs or brings its worker down costs that file and nothing else.
+import type { SideFile } from '../core/mtl';
 import { CANCELLED, type FileOutcome, type FileTaskItem, type FileTaskOptions } from '../core/batch/run';
 
 export interface PoolRequest {
@@ -7,6 +8,7 @@ export interface PoolRequest {
   task: string;
   path: string;
   bytes: Uint8Array;
+  files?: readonly SideFile[];
   params: unknown;
 }
 export type PoolReply = { id: number; ok: true; value: unknown } | { id: number; ok: false; error: string };
@@ -27,6 +29,8 @@ export const DEFAULT_TIMEOUT = 180_000;
 export interface PoolSetup {
   createWorker(): PoolWorker;
   readBytes(path: string): Promise<Uint8Array>;
+  /** What the file needs from beside it (`readLibraries`). */
+  readSide?(path: string, bytes: Uint8Array): Promise<SideFile[]>;
   /** Most workers. */
   size: number;
 }
@@ -122,7 +126,8 @@ export function runInPool<R>(setup: PoolSetup, task: string, items: readonly Fil
         const { path } = items[index];
         setup
           .readBytes(path)
-          .then((bytes) => {
+          .then(async (bytes) => ({ bytes, files: await setup.readSide?.(path, bytes) }))
+          .then(({ bytes, files }) => {
             slot.reading--;
             if (over) return;
             slot.worker ??= start(slot);
@@ -130,7 +135,7 @@ export function runInPool<R>(setup: PoolSetup, task: string, items: readonly Fil
             if (slot.held.length === 1) watch(slot);
             // Views into larger buffers must not take the rest along.
             const own = bytes.byteLength === bytes.buffer.byteLength ? bytes : bytes.slice();
-            slot.worker.postMessage({ id: index, task, path, bytes: own, params }, [own.buffer as ArrayBuffer]);
+            slot.worker.postMessage({ id: index, task, path, bytes: own, ...(files?.length ? { files } : {}), params }, [own.buffer as ArrayBuffer]);
           })
           .catch((error: unknown) => {
             if (slot.held.includes(index)) slot.held = slot.held.filter((i) => i !== index);

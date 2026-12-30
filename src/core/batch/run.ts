@@ -4,11 +4,32 @@ import { addImported } from '../commands/importScene';
 import { parseProject } from '../project';
 import { emptyDocState } from '../state';
 import type { DocState, ExportService, ImportFormat, ImportService, Services } from '../types';
-import { fileExtension, fileStem, requireBatch } from './load';
+import { libraryNames, type SideFile } from '../mtl';
+import { fileExtension, fileStem, joinPath, requireBatch } from './load';
+import type { BatchFileService } from './service';
 
 export interface FileTaskInput {
   path: string;
   bytes: Uint8Array;
+  /** The material libraries of an .obj, without their images. */
+  files?: readonly SideFile[];
+}
+
+/** Of an .obj only its start is searched for the names of its material libraries. */
+const HEAD = 64 * 1024;
+
+/** The material libraries next to an .obj: they say what is transparent. Other files have none. */
+export async function readLibraries(files: Pick<BatchFileService, 'readBytes' | 'stat'>, path: string, bytes: Uint8Array): Promise<SideFile[]> {
+  if (fileExtension(path) !== 'obj') return [];
+  const out: SideFile[] = [];
+  for (const name of libraryNames(new TextDecoder().decode(bytes.subarray(0, HEAD)))) {
+    if (!/\.mtl$/i.test(name) || /^([a-z]:|[\\/])/i.test(name)) continue;
+    const file = joinPath(path.replace(/[^\\/]*$/, ''), name);
+    // A library that cannot be read is as good as none: the materials come in by name.
+    const library = await files.stat(file).then((found) => (found ? files.readBytes(file) : null)).catch(() => null);
+    if (library) out.push({ name, base64: toBase64(library) });
+  }
+  return out;
 }
 
 /** What a task may use besides its input. */
@@ -62,7 +83,8 @@ export async function runFileTask<R>(services: Services, name: string, items: re
     if (options.signal?.aborted) throw new Error(CANCELLED);
     let outcome: FileOutcome<R>;
     try {
-      outcome = { ok: true, value: (await task({ path, bytes: await batch.files.readBytes(path) }, params, { importer: services.importer ?? null, exporter: services.exporter })) as R };
+      const bytes = await batch.files.readBytes(path);
+      outcome = { ok: true, value: (await task({ path, bytes, files: await readLibraries(batch.files, path, bytes) }, params, { importer: services.importer ?? null, exporter: services.exporter })) as R };
     } catch (error) {
       outcome = { ok: false, error: error instanceof Error ? error.message : String(error) };
     }
@@ -116,13 +138,13 @@ function toBase64(bytes: Uint8Array): string {
 }
 
 /** A model file as a document state, from its bytes alone. */
-export async function readModel({ path, bytes }: FileTaskInput, importer: ImportService | null): Promise<{ name: string; state: DocState; warnings: string[] }> {
+export async function readModel({ path, bytes, files }: FileTaskInput, importer: ImportService | null): Promise<{ name: string; state: DocState; warnings: string[] }> {
   const name = fileStem(path);
   const format = fileExtension(path);
   if (format === 'lowpo') return { name, state: parseProject(await decodeText(bytes)).state, warnings: [] };
   if (format !== 'obj' && format !== 'glb' && format !== 'gltf') throw new Error(`"${path}" is not a model file (.lowpo, .obj, .glb or .gltf)`);
   if (!importer) throw new Error('The importer is not ready yet');
-  const content = format === 'obj' ? { text: await decodeText(bytes) } : { base64: toBase64(bytes) };
+  const content = format === 'obj' ? { text: await decodeText(bytes), files } : { base64: toBase64(bytes) };
   const scene = await importer.import({ format: format as Exclude<ImportFormat, 'lowpo'>, name, ...content });
   const { state } = addImported(emptyDocState, scene, name, { reuseMaterials: true });
   return { name, state: { ...state, selection: [], activeId: null }, warnings: scene.warnings };

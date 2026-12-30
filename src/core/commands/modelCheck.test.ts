@@ -200,6 +200,17 @@ describe('model.fix on files', () => {
     expect(batch.disk.has('C:/m/bad.lowpo.1.bak')).toBe(true);
   });
 
+  it('keeps what stands behind something the .mtl makes transparent', async () => {
+    const box = (name: string, r: number, from: number) =>
+      `o ${name}\n${[-r, r].flatMap((x) => [-r, r].flatMap((y) => [-r, r].map((z) => `v ${x} ${y} ${z}`))).join('\n')}\nusemtl ${name}\n${[[1, 2, 4, 3], [5, 7, 8, 6], [1, 5, 6, 2], [3, 4, 8, 7], [1, 3, 7, 5], [2, 6, 8, 4]].map((f) => `f ${f.map((v) => v + from).join(' ')}`).join('\n')}\n`;
+    batch.disk.set('C:/lamp/lamp.obj', { data: `mtllib lamp.mtl\n${box('Shade', 1, 0)}${box('Bulb', 0.5, 8)}`, modified: 1 });
+    const hidden = async () => (await run('model.check', { files: ['C:/lamp/lamp.obj'], rules: ['hidden'] })).findings;
+    expect(await hidden()).toBe(1);
+    batch.disk.set('C:/lamp/lamp.mtl', { data: 'newmtl Shade\nd 0.3\nnewmtl Bulb\nd 1\n', modified: 1 });
+    expect(await hidden()).toBe(0);
+    expect(await run('model.fix', { files: ['C:/lamp/lamp.obj'], rules: ['hidden'] })).toMatchObject({ changed: 0 });
+  });
+
   it('refuses files that are open in a tab, changed meanwhile, or .glb', async () => {
     const id = show(carpet(0));
     app = { ...app, docs: { ...app.docs, [id]: { ...app.docs[id], filePath: 'C:\\m\\bad.lowpo' } } };

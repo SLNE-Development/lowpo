@@ -527,6 +527,8 @@ const others = ids(`
   document.lock document.mark_saved document.import_java document.import_bbmodel document.open_model_file
   document.convert_models
   edit.enter edit.exit edit.toggle edit.set_element_mode
+  files.run files.export files.stale_exports files.index files.search files.similar
+  file.lock file.unlock file.locks history.undo_agent
   export.file export.gltf
   font.list
   group.create group.ungroup group.delete group.rename group.move group.select group.set_visible group.list

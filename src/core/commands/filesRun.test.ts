@@ -80,12 +80,13 @@ describe('files.run', () => {
 
   it('does not write over a file that changed meanwhile', async () => {
     const t = setup(['a.lowpo']);
-    const code = 'await lowpo.execute("scene_rename_object", { id: "Box", name: "Mine" }); await new Promise((done) => setTimeout(done, 100));';
-    const running = t.run({ files: ['/art/a.lowpo'], script: { code } });
-    await vi.waitFor(() => expect(String(t.disk.get([...t.disk.keys()].find((path) => path.endsWith('.jsonl')) ?? '')?.data)).toContain('begin'));
-    await new Promise((done) => setTimeout(done, 20));
-    t.disk.set('/art/a.lowpo', { data: testModel(testBox('Theirs')), modified: 12345 });
-    expect((await running).failed).toEqual([{ file: '/art/a.lowpo', error: expect.stringContaining('changed on disk') }]);
+    // Somebody saves the file while the script works on it: at its call of file.locks.
+    vi.spyOn(t.jobs.locks, 'list').mockImplementationOnce(async () => {
+      t.disk.set('/art/a.lowpo', { data: testModel(testBox('Theirs')), modified: 12345 });
+      return [];
+    });
+    const code = 'await lowpo.execute("scene_rename_object", { id: "Box", name: "Mine" }); await lowpo.execute("file_locks", {});';
+    expect((await t.run({ files: ['/art/a.lowpo'], script: { code } })).failed).toEqual([{ file: '/art/a.lowpo', error: expect.stringContaining('changed on disk') }]);
     expect(t.namesIn('/art/a.lowpo')).toEqual(['Theirs']);
   });
 

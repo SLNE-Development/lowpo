@@ -140,7 +140,7 @@ describe('generator.run and generator.preview', () => {
     await expect(t.run('generator.run', { name: 'nope' })).rejects.toThrow('Available: einfamilienhaus, mehrfamilienhaus, kirche, auto, tower');
     const code = (body: string) => t.run('generator.register', { code: `const generator = { name: 'x' }; async function build(p, lowpo) { ${body} }` });
     await code("await lowpo.execute('scene.add_primitive', { type: 'cube' }); console.log('here'); throw new Error('boom');");
-    await expect(t.run('generator.run', { name: 'x' })).rejects.toThrow(/failed, nothing was added: boom\nConsole output:\n\[log\] here/);
+    await expect(t.run('generator.run', { name: 'x' })).rejects.toThrow(/failed, nothing was added: boom \(script\.js, line 1\)\nConsole output:\n\[log\] here/);
     await code("await lowpo.execute('generator.run', { name: 'x' });");
     await expect(t.run('generator.run', { name: 'x' })).rejects.toThrow('cannot be run from a generator');
     await code('');

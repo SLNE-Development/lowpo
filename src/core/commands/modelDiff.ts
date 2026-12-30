@@ -40,40 +40,34 @@ async function resolveSide(ctx: CommandContext, given: z.infer<typeof side>): Pr
 const corners = (b: Bounds): Vec3[] => [0, 1, 2, 3, 4, 5, 6, 7].map((n) => [n & 1 ? b.max[0] : b.min[0], n & 2 ? b.max[1] : b.min[1], n & 4 ? b.max[2] : b.min[2]]);
 
 async function pictures(ctx: CommandContext, a: DocState, b: DocState, diff: ModelDiff, p: { views: (string | ScreenshotCamera)[]; focus: 'all' | 'changes'; width: number; height: number; shading?: (typeof shadings)[number]; saveTo?: string }) {
-  const { viewport, agent } = ctx.services;
-  if (!viewport || !agent?.diffImages) throw new Error('Pictures need the desktop editor; call it without "image" for the comparison in numbers');
+  const { snapshots, agent } = ctx.services;
+  if (!snapshots || !agent?.diffImages) throw new Error('Pictures need the app window (it may be hidden); call it without "image" for the comparison in numbers');
   const sheet = fitContactSheet(p.views.length * 3, p.width, p.height, 3);
-  const bare = (s: DocState): DocState => ({ ...s, selection: [], activeId: null, edit: null });
-  const states = [bare(a), bare(b)];
+  // Rows and columns may differ by a pixel; all pictures are drawn in the size of the first.
+  const { image } = sheet.tiles[0];
   const part = p.focus === 'changes' ? unionBounds([worldBounds(a, diff.touched.before), worldBounds(b, diff.touched.after)]) : null;
   const box = part ?? unionBounds([diff.before.bounds, diff.after.bounds]);
   if (!box) throw new Error('Neither state has geometry to show');
   const centre = [0, 1, 2].map((i) => (box.min[i] + box.max[i]) / 2) as Vec3;
   const tiles: ComposeTile[] = [];
   const views: Record<string, unknown>[] = [];
+  // Cameras around the box of both states, so that a part stands at the same place in both pictures.
+  const cameras = p.views.map((view): ScreenshotCamera => {
+    if (typeof view !== 'string') return view;
+    const d = presetDirections[view as keyof typeof presetDirections];
+    const fov = 40;
+    const distance = fitDistance(corners(box), centre, d, fov, image.width / image.height);
+    const length = Math.hypot(...d);
+    return { position: centre.map((c, i) => c + (d[i] / length) * distance) as Vec3, target: centre, fov };
+  });
+  const options = { width: image.width, height: image.height, ...(p.shading ? { shading: p.shading } : {}) };
+  const [before, after] = [await snapshots.render(a, cameras, options), await snapshots.render(b, cameras, options)];
   for (const [v, view] of p.views.entries()) {
-    const { image } = sheet.tiles[v * 3];
-    let camera: ScreenshotCamera;
-    if (typeof view === 'string') {
-      const d = presetDirections[view as keyof typeof presetDirections];
-      const fov = 40;
-      const distance = fitDistance(corners(box), centre, d, fov, image.width / image.height);
-      const length = Math.hypot(...d);
-      camera = { position: centre.map((c, i) => c + (d[i] / length) * distance) as Vec3, target: centre, fov };
-    } else camera = view;
-    const shots: string[] = [];
-    for (const [n, state] of states.entries()) {
-      const shot = await viewport.screenshot(
-        { width: image.width, height: image.height, view: 'current', camera, fit: false, shading: p.shading, xray: false, offscreen: true },
-        // Ids of their own, so that neither is taken for the document on screen.
-        { id: `model-diff-${n}`, state },
-      );
-      shots.push(shot.base64);
-    }
-    const difference = await agent.diffImages(shots[0], shots[1]);
+    const [first, second] = [before.pictures[v].base64, after.pictures[v].base64];
+    const difference = await agent.diffImages(first, second);
     const name = typeof view === 'string' ? view : `camera ${v + 1}`;
-    [shots[0], shots[1], difference.base64].forEach((base64, n) => tiles.push({ base64, ...sheet.tiles[v * 3 + n], label: `${name} | ${['before', 'after', 'difference'][n]}` }));
-    views.push({ view: name, camera, changedPixels: Math.round(difference.changed * 1e4) / 1e4 });
+    [first, second, difference.base64].forEach((base64, n) => tiles.push({ base64, ...sheet.tiles[v * 3 + n], label: `${name} | ${['before', 'after', 'difference'][n]}` }));
+    views.push({ view: name, camera: cameras[v], changedPixels: Math.round(difference.changed * 1e4) / 1e4 });
   }
   const png = await agent.composeSheet({ width: sheet.width, height: sheet.height, labelHeight: sheet.labelHeight, fontSize: sheet.fontSize, tiles });
   if (p.saveTo) {

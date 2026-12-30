@@ -5,7 +5,8 @@ import { createExporter, createImporter } from '../../io';
 import { memoryBatch } from '../batch/testing';
 import { serializeProject } from '../project';
 import { activeDoc, createAppState } from '../state';
-import type { AppState, ScreenshotOptions, Services, ViewDocument } from '../types';
+import type { SnapshotOptions, SnapshotView } from '../capture/service';
+import type { AppState, DocState, Services } from '../types';
 import { commandsById } from './index';
 import { runCommand, type CommandContext } from './registry';
 
@@ -63,15 +64,16 @@ describe('model.diff', () => {
   });
 
   it('draws before, after and difference with one camera', async () => {
-    const shots: { opts: ScreenshotOptions; doc?: ViewDocument }[] = [];
+    const shots: { state: DocState; views: readonly SnapshotView[] }[] = [];
     let tiles = 0;
     Object.assign(services, {
-      viewport: {
-        async screenshot(opts: ScreenshotOptions, doc?: ViewDocument) {
-          shots.push({ opts, doc });
-          const pixels = new Uint8ClampedArray(opts.width * opts.height * 4).fill(100);
+      snapshots: {
+        async render(state: DocState, views: readonly SnapshotView[], { width, height }: SnapshotOptions) {
+          shots.push({ state, views });
+          const pixels = new Uint8ClampedArray(width * height * 4).fill(100);
           if (shots.length % 2 === 0) pixels[0] = 200;
-          return { base64: base64(await encodePng(pixels, opts.width, opts.height)), views: [], width: opts.width, height: opts.height, backend: 'webgl2' };
+          const picture = base64(await encodePng(pixels, width, height));
+          return { pictures: views.map((camera, i) => ({ name: `${i}`, camera, base64: picture })), width, height, bounds: null, triangles: 0, objects: 0, warnings: [] };
         },
       },
       agent: { composeSheet: async (r: { tiles: unknown[] }) => ((tiles = r.tiles.length), 'SHEET'), diffImages, writePng: async () => {} },
@@ -80,9 +82,11 @@ describe('model.diff', () => {
     const r = await run('model.diff', { before: { stepsBack: 1 }, image: true, views: ['front', 'iso'], focus: 'changes' });
     expect(r.image.base64).toBe('SHEET');
     expect(tiles).toBe(6);
-    expect(shots).toHaveLength(4);
-    expect(shots[0].opts.camera).toEqual(shots[1].opts.camera);
-    expect(shots[0].doc!.state.objects).not.toBe(shots[1].doc!.state.objects);
+    expect(shots).toHaveLength(2);
+    expect(shots[0].views).toHaveLength(2);
+    expect(shots[0].views).toEqual(shots[1].views);
+    expect(shots[0].state.objects).not.toBe(shots[1].state.objects);
+    expect(r.views[0].changedPixels).toBeGreaterThanOrEqual(0);
     expect(r.views[0].camera.target[2]).toBeCloseTo(1.25, 5);
     await run('model.diff', { before: { stepsBack: 1 }, saveTo: 'C:/out.png' });
   });

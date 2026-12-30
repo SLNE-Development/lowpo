@@ -7,6 +7,7 @@ import { rigEn } from './rig.en';
 import { settingsEn } from './settings.en';
 import { shortcutsEn } from './shortcuts.en';
 import { studioCommandTitles, studioEn } from './studio.en';
+import { areaTitles } from './titles';
 import { workbenchCommandTitles, workbenchEn } from './workbench.en';
 import { viewportNoticesEn } from './viewportNotices.en';
 import { weightPaintEn } from './weightPaint.en';
@@ -2290,6 +2291,7 @@ export const commandTitles: Record<string, string> = {
   ...agentToolCommandTitles,
   ...studioCommandTitles,
   ...workbenchCommandTitles,
+  ...areaTitles,
   // Metadata, assets (prefabs), instance sets, areas and scatter.
   'scene.set_meta': 'Set Metadata',
   'scene.list_meta': 'List Metadata',

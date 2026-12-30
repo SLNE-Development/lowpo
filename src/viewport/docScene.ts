@@ -28,7 +28,7 @@ import { isMarker } from '../core/rig/model';
 import { posedMesh } from '../core/rig/skinning';
 import type { AppState, Armature, DocState, InstanceSet, PolyMesh, SceneObject, Shading, Transform } from '../core/types';
 import { armatureMarker } from './bones';
-import { addPartGroups, createInstancedMesh, instanceLocalBox, selectionTint, tintInstances, updateInstances, worldBoxOf } from './instancing';
+import { addFaceMaterialGroups, addPartGroups,createInstancedMesh, instanceLocalBox, selectionTint, tintInstances, updateInstances, worldBoxOf } from './instancing';
 import { EditView, selectedVertices, type EditMaterials } from './editMesh';
 import { emptyMarker } from './empties';
 import { DEFAULT_SPHERE, fitClipPlanes } from './framing';
@@ -363,8 +363,14 @@ export class DocScene {
     for (const [id, entry] of this.entries) this.removeEntry(id, entry);
   }
 
-  /** The part materials of a multi-part asset in material shading (clay elsewhere), or null for anything else. */
+  /** The part materials of a multi-part asset or of a mesh with materials per face in material shading (clay elsewhere), or null for anything else. */
   private partMaterials(app: AppState, state: DocState, obj: SceneObject, entry: Entry, highlight: Highlight): MeshStandardMaterial[] | null {
+    if (!obj.asset && entry.geometry.mesh.faceMaterials) {
+      if (app.shading !== 'material' || app.workspace === 'uv') return null;
+      return addFaceMaterialGroups(entry.geometry).map(
+        (id) => this.looks.surfaces.pick(app, state, { ...obj, materialId: id !== null && state.materials[id] ? id : obj.materialId }, entry.geometry.hasUvs) ?? this.looks.clay[highlight],
+      );
+    }
     const asset = obj.asset ? state.assets?.[obj.asset.id] : undefined;
     if (!asset || asset.parts.length < 2 || entry.geometry.mesh !== asset.mesh) return null;
     addPartGroups(entry.geometry, asset);

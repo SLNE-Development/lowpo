@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { partMaterial, syncInstance } from '../assets/model';
 import { defaultMaterial, textureDataProblem } from '../materials';
+import { mapFaceMaterials, meshMaterials } from '../mesh/faceMaterials';
 import { evaluateObject } from '../modifiers/evaluate';
 import { REFS_HINT, resolveObjectId, resolveObjectIds } from '../refs';
 import { newId, own, uniqueName } from '../state';
@@ -34,14 +35,16 @@ function requireTarget(state: DocState, id: string): SceneObject {
 
 /**
  * The objects with the target showing the materials: a placed asset through per-part overrides (key '*' for an
- * asset without parts), added to the overrides it already has; any other object directly (the '*' entry).
+ * asset without parts), added to the overrides it already has; any other object directly (the '*' entry), its faces
+ * with a material of their own through `replaced` (old material → the one with the map).
  */
-function withMaterial(state: DocState, targetId: string, materials: Readonly<Record<string, string>>): Record<string, SceneObject> {
+function withMaterial(state: DocState, targetId: string, materials: Readonly<Record<string, string>>, replaced: ReadonlyMap<string | null, Material>): Record<string, SceneObject> {
   const obj = state.objects[targetId];
   const asset = obj.asset ? own(state.assets ?? {}, obj.asset.id) : undefined;
   if (!asset) {
-    const materialId = materials['*'];
-    return obj.materialId === materialId ? state.objects : { ...state.objects, [targetId]: { ...obj, materialId } };
+    const materialId = materials['*'] ?? obj.materialId;
+    const mesh = mapFaceMaterials(obj.mesh, (id) => replaced.get(id)?.id ?? id);
+    return obj.materialId === materialId && mesh === obj.mesh ? state.objects : { ...state.objects, [targetId]: { ...obj, mesh, materialId } };
   }
   const current = obj.asset!.overrides ?? {};
   if (Object.entries(materials).every(([key, id]) => current[key] === id)) return state.objects;
@@ -57,7 +60,7 @@ function usedByAssets(state: DocState, materialId: string): boolean {
 function usedByOthers(state: DocState, exceptId: string, materialId: string): boolean {
   return Object.values(state.objects).some((o) => {
     if (o.id === exceptId) return false;
-    if (o.materialId === materialId) return true;
+    if (o.materialId === materialId || o.mesh.faceMaterials?.includes(materialId)) return true;
     if (!o.asset) return false;
     if (Object.values(o.asset.overrides ?? {}).includes(materialId)) return true;
     const asset = own(state.assets ?? {}, o.asset.id);
@@ -114,14 +117,19 @@ function storeResult(ctx: CommandContext, output: BakeOutput, size: number, targ
       return material;
     };
     if (asset && asset.parts.length > 0) for (const part of asset.parts) assigned[part.name] = materialFor(partMaterial(part, target.asset?.overrides)).id;
-    else assigned['*'] = materialFor(asset ? null : target.materialId).id;
-    materialIds.push(...new Set(Object.values(assigned)));
+    else if (asset) assigned['*'] = materialFor(null).id;
+    else {
+      const shown = meshMaterials(target.mesh, target.materialId);
+      if (shown.includes(target.materialId)) assigned['*'] = materialFor(target.materialId).id;
+      for (const id of shown) materialIds.push(materialFor(id).id);
+    }
+    materialIds.push(...new Set(Object.values(assigned).filter((id) => !materialIds.includes(id))));
   }
   updateDocState(ctx, (s) => ({
     ...s,
     textures: { ...s.textures, [texture.id]: texture },
     materials: made.size > 0 ? { ...s.materials, ...Object.fromEntries([...made.values()].map((m) => [m.id, m])) } : s.materials,
-    objects: made.size > 0 ? withMaterial(s, targetId, assigned) : s.objects,
+    objects: made.size > 0 ? withMaterial(s, targetId, assigned, made) : s.objects,
   }));
   return { textureId: texture.id, name: texture.name, materialId: materialIds[0] ?? null, materialIds };
 }

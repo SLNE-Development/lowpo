@@ -12,6 +12,7 @@ export const polyMeshSchema = z
     uvs: z.array(z.array(z.number().finite())).optional(),
     seams: z.array(z.tuple([z.number(), z.number()])).optional(),
     sharp: z.array(z.tuple([z.number(), z.number()])).optional(),
+    faceMaterials: z.array(z.string().nullable()).optional(),
   })
   .superRefine((m, ctx) => {
     if (m.positions.length % 3 !== 0) {
@@ -24,6 +25,10 @@ export const polyMeshSchema = z
         ctx.addIssue({ code: 'custom', message: 'face references a vertex that does not exist' });
         return;
       }
+    }
+    if (m.faceMaterials && m.faceMaterials.length !== m.faces.length) {
+      ctx.addIssue({ code: 'custom', message: 'faceMaterials must have one entry per face' });
+      return;
     }
     if (m.uvs) {
       if (m.uvs.length !== m.faces.length) {

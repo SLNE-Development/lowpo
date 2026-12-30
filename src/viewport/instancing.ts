@@ -27,6 +27,27 @@ export function addPartGroups(geometry: MeshGeometry, asset: AssetDef): void {
   });
 }
 
+/**
+ * Adds the geometry groups of a mesh with materials per face (`PolyMesh.faceMaterials`), one per run of faces with the
+ * same entry. The groups number the entries (null = the object's own material) in the order they are returned.
+ */
+export function addFaceMaterialGroups(geometry: MeshGeometry): (string | null)[] {
+  const { solid, mesh } = geometry;
+  const slots = [...new Set(mesh.faceMaterials ?? [])];
+  if (solid.groups.length > 0 || slots.length === 0) return slots;
+  const index = new Map(slots.map((id, i) => [id, i]));
+  let start = 0;
+  let vertex = 0;
+  mesh.faces.forEach((face, f) => {
+    vertex += (face.length - 2) * 3;
+    const slot = mesh.faceMaterials![f];
+    if (f + 1 < mesh.faces.length && mesh.faceMaterials![f + 1] === slot) return;
+    solid.addGroup(start, vertex - start, index.get(slot));
+    start = vertex;
+  });
+  return slots;
+}
+
 const matrix = new Matrix4();
 const position = new Vector3();
 const scale = new Vector3();

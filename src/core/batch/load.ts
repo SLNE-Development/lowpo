@@ -1,0 +1,37 @@
+// Model files as document states, without opening them: what every command over many files starts from.
+import { addImported } from '../commands/importScene';
+import { parseProject } from '../project';
+import { emptyDocState } from '../state';
+import type { DocState, ImportFormat, Services } from '../types';
+import type { BatchService } from './service';
+
+/** Formats that commands over many files read. */
+export const MODEL_EXTENSIONS = ['lowpo', 'obj', 'glb', 'gltf'] as const;
+
+/** File name without folder and extension. */
+export const fileStem = (path: string): string => path.replace(/^.*[\\/]/, '').replace(/\.[^.]*$/, '');
+export const fileExtension = (path: string): string => /\.([^.\\/]+)$/.exec(path)?.[1].toLowerCase() ?? '';
+
+export function requireBatch(services: Services): BatchService {
+  if (!services.batch) throw new Error('Working on files needs the desktop app');
+  return services.batch;
+}
+
+const toBase64 = (bytes: Uint8Array): string => {
+  let text = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(text);
+};
+
+/** Reads a model file into a document state. Rejects with a clear English message. */
+export async function loadModel(services: Services, path: string): Promise<{ name: string; state: DocState; warnings: string[] }> {
+  const { files } = requireBatch(services);
+  const name = fileStem(path);
+  const format = fileExtension(path);
+  if (format === 'lowpo') return { name, state: parseProject(await files.readText(path)).state, warnings: [] };
+  if (!services.importer) throw new Error('The importer is not ready yet');
+  const content = format === 'obj' ? { text: await files.readText(path) } : { base64: toBase64(await files.readBytes(path)) };
+  const scene = await services.importer.import({ format: format as Exclude<ImportFormat, 'lowpo'>, name, ...content });
+  const { state } = addImported(emptyDocState, scene, name, { reuseMaterials: true });
+  return { name, state: { ...state, selection: [], activeId: null }, warnings: scene.warnings };
+}

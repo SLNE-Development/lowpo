@@ -5,6 +5,7 @@
 import type { JobService } from './jobs';
 import type { UpdateService } from './update';
 import type { AgentToolsService } from './agent/service';
+import type { BatchService } from './batch/service';
 import type { MinecraftAssetsService } from './minecraftAssets';
 import type { ModelFileService } from './modelFiles';
 import type { PixelOp, TextureTransform } from './pixelOps';
@@ -31,6 +32,16 @@ export interface PolyMesh {
   readonly sharp?: readonly Edge[];
   /** Skin weights (core/rig): the bones of the armature this mesh is bound to, and per vertex its influences. Absent = none. */
   readonly weights?: MeshWeights;
+  /**
+   * Materials of single faces (core/mesh/faceMaterials.ts): one entry per face, a material id or null for the object's
+   * own material. Absent = every face shows the object's material. Never on asset meshes (assets have parts).
+   */
+  readonly faceMaterials?: readonly (string | null)[];
+  /**
+   * Fixed normals per face corner (3 numbers each) of a smooth mesh. Only on meshes derived for drawing or exporting
+   * (one material's part of an object must keep the normals of the whole); never stored in a document.
+   */
+  readonly normals?: readonly (readonly number[])[];
 }
 
 /**
@@ -196,7 +207,7 @@ export interface SceneObject {
   readonly weightedNormals?: true;
   /** The group this object is filed under, or null at top level. */
   readonly groupId: string | null;
-  /** The object's material (a key of `DocState.materials`), or null for the default clay look. */
+  /** The object's material (a key of `DocState.materials`), or null for the default clay look. `mesh.faceMaterials` can name others for single faces. */
   readonly materialId: string | null;
   /**
    * Present on Minecraft cuboid elements (Minecraft documents only). `mesh` is then always derived from it
@@ -1101,6 +1112,8 @@ export interface Services {
   autoWeights?: AutoWeightsService | null;
   /** Big conformal unwraps as a background job (src/app/uvUnwrap.ts; a stand-in in tests). */
   uvUnwrap?: UvUnwrapService | null;
+  /** Model files on disk for commands that work on many of them without opening tabs (src/batch; core/batch/testing.ts in tests). */
+  batch?: BatchService | null;
   /** Set where a command's later steps need its result and a rollback must take it back (scripts, transactions): automatic weights are computed in the call, whatever `autoWeights` is. */
   synchronousJobs?: boolean;
 }

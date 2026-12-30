@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import { materialsOf, partMaterial, shownMaterials, syncInstance } from '../assets/model';
 import { alphaFields, defaultMaterial, materialAlpha, materialFields, withoutAlphaDefaults } from '../materials';
-import { REFS_HINT, resolveMaterialId, resolveObjectIds } from '../refs';
+import { mapFaceMaterials, withFaceMaterials } from '../mesh/faceMaterials';
+import { REFS_HINT,resolveMaterialId, resolveObjectIds } from '../refs';
 import { newId, own, uniqueName } from '../state';
 import { textureSlots } from '../types';
 import type { AssetDef, DocState, Material, SceneObject, TextureSlot } from '../types';
@@ -52,7 +53,14 @@ function replacedOverrides(asset: AssetDef, overrides: Overrides, from: string |
 /** The object with `to` wherever it showed `from`; the same object when it looks as before. */
 export function replaceMaterial(state: DocState, obj: SceneObject, from: string | null, to: string | null): SceneObject {
   const asset = placedAsset(state, obj);
-  if (!asset) return obj.materialId === from ? { ...obj, materialId: to } : obj;
+  if (!asset) {
+    const own = obj.materialId === from ? to : obj.materialId;
+    // Faces with a material of their own change with it; a face entry of null means "the object's".
+    let mesh = from === null ? obj.mesh : mapFaceMaterials(obj.mesh, (id) => (id === from ? (to ?? id) : id));
+    // "No material" can only be said by the object: faces that showed `from` over another object material follow the object.
+    if (to === null) mesh = mapFaceMaterials(mesh, (id) => (id === from ? null : id));
+    return own === obj.materialId && mesh === obj.mesh ? obj : { ...obj, mesh, materialId: own };
+  }
   const next = withOverrides(obj, asset, replacedOverrides(asset, obj.asset!.overrides ?? {}, from, to));
   const before = shownMaterials(state, obj);
   return shownMaterials(state, next).some((id, i) => id !== before[i]) ? next : obj;
@@ -68,7 +76,8 @@ function assign(state: DocState, objectIds: readonly string[], materialId: strin
     const obj = objects[id];
     const asset = placedAsset(state, obj);
     if (!asset) {
-      if (obj.materialId !== materialId) objects[id] = { ...obj, materialId };
+      // The whole object gets it, also faces that had a material of their own.
+      if (obj.materialId !== materialId || obj.mesh.faceMaterials) objects[id] = { ...obj, materialId, mesh: withFaceMaterials(obj.mesh, undefined) };
       continue;
     }
     const current = Object.entries(obj.asset!.overrides ?? {});
@@ -93,7 +102,8 @@ function removeMaterial(state: DocState, materialId: string): DocState {
     const obj = state.objects[id];
     const asset = obj.asset ? own(assets ?? {}, obj.asset.id) : undefined;
     if (!asset) {
-      if (obj.materialId === materialId) objects[id] = { ...obj, materialId: null };
+      const mesh = mapFaceMaterials(obj.mesh, (used) => (used === materialId ? null : used));
+      if (obj.materialId === materialId || mesh !== obj.mesh) objects[id] = { ...obj, mesh, materialId: obj.materialId === materialId ? null : obj.materialId };
       continue;
     }
     const current = Object.entries(obj.asset!.overrides ?? {});
@@ -225,7 +235,7 @@ export const materialCommands = [
     id: 'material.assign',
     title: 'Material zuweisen',
     description:
-      'Give objects (defaults to the current selection) a material, or remove their material with materialId null. A plain object has exactly one material or none. On a placed asset or instance set the material is stored as an override for all its parts (see asset.set_overrides); null removes all its overrides, so it shows the materials of the asset again (returned in showAssetMaterials) instead of none.',
+      'Give objects (defaults to the current selection) a material, or remove their material with materialId null. A plain object then shows it on every face, also on faces that had a material of their own (mesh.assign_material gives a material to single faces). On a placed asset or instance set the material is stored as an override for all its parts (see asset.set_overrides); null removes all its overrides, so it shows the materials of the asset again (returned in showAssetMaterials) instead of none.',
     params: z.object({
       materialId: z.string().nullable().describe('Material id or name, or null for no material.'),
       ids: z.array(z.string()).optional().describe(`Objects: ${REFS_HINT}. Defaults to the current selection.`),

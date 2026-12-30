@@ -17,6 +17,7 @@ import {
   withoutAlphaDefaults,
 } from '../materials';
 import { worldBounds } from '../bounds';
+import { mapFaceMaterials, meshMaterials } from '../mesh/faceMaterials';
 import { shadingFields, shadingKey, shadingOf } from '../mesh/normals';
 import { freeName } from '../minecraft/cuboid';
 import { uvSize } from '../minecraft/cuboid';
@@ -434,6 +435,7 @@ export function addImported(state: DocState, scene: ImportedScene, fallbackName:
   const needed = new Set<string | null | undefined>();
   for (const o of sources) {
     if (!o.asset && o.material !== null) needed.add(scene.materialKeys?.[o.material]);
+    for (const id of new Set(o.mesh.faceMaterials)) needed.add(id);
     for (const id of Object.values(o.asset?.overrides ?? {})) needed.add(id);
   }
   for (const asset of newAssets) for (const part of asset.parts) needed.add(part.materialId);
@@ -528,7 +530,8 @@ export function addImported(state: DocState, scene: ImportedScene, fallbackName:
       name,
       visible: source.visible ?? true,
       transform: placed.transform,
-      mesh: placed.mesh,
+      // Face materials of an importer's scene are its `materialKeys`, or indices of `materials` written as text.
+      mesh: mapFaceMaterials(placed.mesh, (key) => materialOfKey.get(key) ?? (scene.materialKeys ? null : (assets.materialIds[Number(key)] ?? null))),
       // World-space array offsets of the model turn and scale with the placement, like the model itself.
       modifiers: !placement || !source.modifiers
         ? (source.modifiers ?? [])
@@ -692,7 +695,7 @@ export function projectToScene(state: DocState, only?: ReadonlySet<string>): Imp
   const assetList = Object.values(state.assets ?? {}).filter((a) => !only || chosen.some((o) => o.asset?.id === a.id));
   const used = new Set<string | null>([
     // A placed asset's `materialId` follows from its parts and overrides.
-    ...chosen.flatMap((o) => (o.asset ? Object.values(o.asset.overrides ?? {}) : [o.materialId])),
+    ...chosen.flatMap((o) => (o.asset ? Object.values(o.asset.overrides ?? {}) : meshMaterials(o.mesh, o.materialId))),
     ...assetList.flatMap((a) => a.parts.map((p) => p.materialId)),
   ]);
   const assets = indexAssets(

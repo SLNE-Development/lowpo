@@ -1,6 +1,7 @@
 // Pure helpers for materials and textures (see `Material` / `Texture` in types.ts).
 import { z } from 'zod';
 import { base64ImageSize } from './imageInfo';
+import { mapFaceMaterials } from './mesh/faceMaterials';
 import { alphaModes, textureSlots } from './types';
 import type { AlphaMode, Material, SceneObject, Texture, TextureSlot } from './types';
 
@@ -270,7 +271,9 @@ export function repairMaterials(
   const fixedObjects: Record<string, SceneObject> = {};
   for (const obj of Object.values(objects)) {
     const dangling = obj.materialId !== null && !(Object.hasOwn(fixedMaterials, obj.materialId));
-    fixedObjects[obj.id] = dangling ? { ...obj, materialId: null } : obj;
+    // Faces with a material that does not exist show the object's.
+    const mesh = mapFaceMaterials(obj.mesh, (id) => (Object.hasOwn(fixedMaterials, id) ? id : null));
+    fixedObjects[obj.id] = dangling || mesh !== obj.mesh ? { ...obj, mesh, materialId: dangling ? null : obj.materialId } : obj;
   }
   return { objects: fixedObjects, materials: fixedMaterials };
 }

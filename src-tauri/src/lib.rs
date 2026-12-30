@@ -1,5 +1,6 @@
 mod agent_tools;
 mod batch;
+mod batch_files;
 mod bridge;
 mod files;
 mod fonts;
@@ -102,6 +103,12 @@ pub fn run() {
       updater::update_rollback_prepare,
       updater::update_rollback_start,
       updater::startup_files,
+      batch_files::batch_list_files,
+      batch_files::batch_stat,
+      batch_files::batch_read_text,
+      batch_files::batch_read_bytes,
+      batch_files::batch_write_text,
+      batch_files::batch_write_bytes,
       files::read_text_file,
       files::read_linked_text_file,
       files::read_java_model_file,

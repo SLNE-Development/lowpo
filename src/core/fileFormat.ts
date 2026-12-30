@@ -101,6 +101,7 @@ export function encodeMesh(mesh: PolyMesh): Record<string, unknown> {
   if (mesh.seams) out.se = packIndices(mesh.seams.flat(), wide);
   if (mesh.sharp) out.sh = packIndices(mesh.sharp.flat(), wide);
   if (mesh.weights) out.w = encodeWeights(mesh.weights);
+  if (mesh.faceMaterials) out.fm = encodeFaceMaterials(mesh.faceMaterials);
   return out;
 }
 
@@ -164,6 +165,34 @@ export function readWeights(raw: unknown, vertexCount: number): MeshWeights | un
   }
 }
 
+/** Face materials: `{ "m": [material ids], "r": [slot, faces, slot, faces, ...] }` in runs; slot 0 is the object's own, n is m[n - 1]. */
+function encodeFaceMaterials(list: readonly (string | null)[]): Record<string, unknown> {
+  const ids: string[] = [];
+  const runs: number[] = [];
+  for (const id of list) {
+    let slot = id === null ? 0 : ids.indexOf(id) + 1;
+    if (id !== null && slot === 0) slot = ids.push(id);
+    if (runs.length > 0 && runs[runs.length - 2] === slot) runs[runs.length - 1]++;
+    else runs.push(slot, 1);
+  }
+  return { m: ids, r: runs };
+}
+
+function decodeFaceMaterials(value: unknown, faceCount: number): (string | null)[] {
+  const { m, r } = (typeof value === 'object' && value !== null ? value : {}) as { m?: unknown; r?: unknown };
+  if (!Array.isArray(m) || !Array.isArray(r) || r.length % 2 !== 0) throw new Error('mesh face materials are malformed');
+  const out: (string | null)[] = [];
+  for (let i = 0; i < r.length; i += 2) {
+    const [slot, count] = [r[i], r[i + 1]] as [unknown, unknown];
+    if (!Number.isInteger(slot) || !Number.isInteger(count) || (count as number) < 0 || out.length + (count as number) > faceCount) throw new Error('mesh face materials do not match the faces');
+    const id: unknown = slot === 0 ? null : m[(slot as number) - 1];
+    if (id !== null && typeof id !== 'string') throw new Error('mesh face materials name no material');
+    for (let k = 0; k < (count as number); k++) out.push(id);
+  }
+  if (out.length !== faceCount) throw new Error('mesh face materials do not match the faces');
+  return out;
+}
+
 /** A compact mesh as a plain mesh (still to be validated by the project schema). Throws for malformed data. */
 export function decodeMesh(value: Record<string, unknown>): PolyMesh {
   const positions = readFloats(value.p, 'mesh positions');
@@ -190,6 +219,7 @@ export function decodeMesh(value: Record<string, unknown>): PolyMesh {
   const marks = {
     ...(value.se !== undefined ? { seams: readPairs(value.se, wide, 'mesh seams') } : {}),
     ...(value.sh !== undefined ? { sharp: readPairs(value.sh, wide, 'mesh sharp edges') } : {}),
+    ...(value.fm !== undefined ? { faceMaterials: decodeFaceMaterials(value.fm, faces.length) } : {}),
   };
   if (value.uv === undefined) return { positions, faces, ...marks };
   const flat = readFloats(value.uv, 'mesh uvs');

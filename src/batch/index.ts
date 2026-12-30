@@ -1,0 +1,26 @@
+// The files behind commands that work on many models (core/batch/service.ts), over the Rust backend
+// (src-tauri/src/batch_files.rs).
+import { invoke, isTauri } from '@tauri-apps/api/core';
+import type { BatchFile, BatchService } from '../core/batch/service';
+
+function toBase64(bytes: Uint8Array): string {
+  let text = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(text);
+}
+
+/** Null outside the desktop app. */
+export function createBatchService(): BatchService | null {
+  if (!isTauri()) return null;
+  return {
+    cores: Math.max(1, navigator.hardwareConcurrency || 4),
+    files: {
+      list: (patterns, extensions) => invoke<BatchFile[]>('batch_list_files', { patterns, extensions }),
+      readText: (path) => invoke<string>('batch_read_text', { path }),
+      readBytes: async (path) => new Uint8Array(await invoke<ArrayBuffer>('batch_read_bytes', { path })),
+      writeText: (path, contents) => invoke<void>('batch_write_text', { path, contents }),
+      writeBytes: (path, bytes) => invoke<void>('batch_write_bytes', { path, base64: toBase64(bytes) }),
+      stat: (path) => invoke<BatchFile | null>('batch_stat', { path }),
+    },
+  };
+}

@@ -57,7 +57,8 @@ function summary(state: DocState, obj: SceneObject) {
     groupId: obj.groupId,
     materialId: obj.materialId,
     // A placed asset shows one material per part (and overrides): all of them, while materialId is the first part's.
-    ...(obj.asset ? { materials: [...materialsOf(state, obj)] } : {}),
+    // Likewise an object whose faces have materials of their own (mesh.assign_material).
+    ...(obj.asset || obj.mesh.faceMaterials ? { materials: [...materialsOf(state, obj)] } : {}),
     transform: obj.transform,
     ...parentInfo(state, obj),
     ...(obj.empty ? { empty: obj.empty } : {}),

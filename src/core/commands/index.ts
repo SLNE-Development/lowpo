@@ -47,6 +47,7 @@ import { metaCommands } from './meta';
 import { assetCommands } from './assets';
 import { instanceCommands } from './instances';
 import { areaCommands } from './scatter';
+import { workshopCommands } from './areas';
 
 export const commands: readonly AnyCommand[] = [
   ...viewCommands,
@@ -99,6 +100,7 @@ export const commands: readonly AnyCommand[] = [
   ...assetCommands,
   ...instanceCommands,
   ...areaCommands,
+  ...workshopCommands,
 ];
 
 export const commandsById: ReadonlyMap<string, AnyCommand> = new Map(commands.map((c) => [c.id, c]));

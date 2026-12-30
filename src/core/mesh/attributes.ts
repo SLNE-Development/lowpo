@@ -164,14 +164,46 @@ export function carry(before: PolyMesh, result: PolyMesh, sources: () => MeshSou
   const uvs = before.uvs !== undefined && result.uvs === undefined;
   // Weights the operation copied along by spreading the old mesh are the old ones, whatever the vertices became.
   const weights = before.weights !== undefined && (result.weights === undefined || result.weights === before.weights || result.weights.vertices.length !== result.positions.length / 3);
-  if (!uvs && !weights && !before.seams && !before.sharp) return result;
+  // Likewise face materials: what the result has of its own (another length, or not the old list) is only kept when it fits.
+  const old = before.faceMaterials;
+  const materials = old !== undefined && (result.faceMaterials === undefined || result.faceMaterials === old || result.faceMaterials.length !== result.faces.length);
+  if (!uvs && !weights && !materials && !before.seams && !before.sharp) return result;
   const from = sources();
   return {
     ...result,
+    ...(materials ? { faceMaterials: carriedMaterials(old, result, from) } : {}),
     ...(uvs ? { uvs: carriedUvs(before, result, from) } : {}),
     ...(weights ? { weights: carriedWeights(before.weights!, from) } : {}),
     ...carriedMarks(before, result, from, edgeOverrides),
   };
+}
+
+/** The materials of the new faces: those of the faces they come from; a new surface takes the one most of its neighbours show. */
+function carriedMaterials(old: readonly (string | null)[], result: PolyMesh, { faces }: MeshSources): readonly (string | null)[] {
+  if (faces.length === old.length && faces.every((f, i) => f === i)) return old;
+  const out = faces.map((f) => (f >= 0 ? (old[f] ?? null) : null));
+  if (faces.every((f) => f >= 0)) return out;
+  const key = (a: number, b: number) => (a < b ? `${a}:${b}` : `${b}:${a}`);
+  const at = new Map<string, number[]>();
+  result.faces.forEach((face, f) => {
+    if (faces[f] < 0) return;
+    face.forEach((v, i) => {
+      const k = key(v, face[(i + 1) % face.length]);
+      const list = at.get(k);
+      if (list) list.push(f);
+      else at.set(k, [f]);
+    });
+  });
+  result.faces.forEach((face, f) => {
+    if (faces[f] >= 0) return;
+    const votes = new Map<string | null, number>();
+    face.forEach((v, i) => {
+      for (const g of at.get(key(v, face[(i + 1) % face.length])) ?? []) votes.set(out[g], (votes.get(out[g]) ?? 0) + 1);
+    });
+    let best = 0;
+    for (const [id, count] of votes) if (count > best) [best, out[f]] = [count, id];
+  });
+  return out;
 }
 
 /** The weights of the new vertices: mixed from their sources. The very same weights when every vertex is the one it was. */
@@ -334,9 +366,11 @@ export function concatMeshes(meshes: readonly PolyMesh[]): PolyMesh {
     for (const name of markNames) for (const [a, b] of mesh[name] ?? []) marks[name].push([a + base, b + base]);
   }
   const weights = concatWeights(meshes);
+  const anyMaterials = meshes.some((m) => m.faceMaterials);
   return {
     positions,
     faces,
+    ...(anyMaterials ? { faceMaterials: meshes.flatMap((m) => m.faceMaterials ?? new Array<null>(m.faces.length).fill(null)) } : {}),
     ...(anyUvs ? { uvs } : {}),
     ...(marks.seams.length > 0 ? { seams: marks.seams } : {}),
     ...(marks.sharp.length > 0 ? { sharp: marks.sharp } : {}),
@@ -383,7 +417,7 @@ const sameStored = (a: number, b: number): boolean => Math.abs(a - b) <= 1e-6 * 
  * script or an agent): while faces and positions are the same, marked edges stay, and UVs if it brings none.
  */
 export function keepData(old: PolyMesh, next: PolyMesh): PolyMesh {
-  if (!old.seams && !old.sharp && !old.weights && (!old.uvs || next.uvs)) return next;
+  if (!old.seams && !old.sharp && !old.weights && (!old.uvs || next.uvs) && (!old.faceMaterials || next.faceMaterials)) return next;
   const same =
     old.positions.length === next.positions.length &&
     old.faces.length === next.faces.length &&
@@ -392,5 +426,6 @@ export function keepData(old: PolyMesh, next: PolyMesh): PolyMesh {
   if (!same) return next;
   const uvs = next.uvs ?? old.uvs;
   const weights = next.weights ?? old.weights;
-  return { ...next, ...(uvs ? { uvs } : {}), ...(old.seams ? { seams: old.seams } : {}), ...(old.sharp ? { sharp: old.sharp } : {}), ...(weights ? { weights } : {}) };
+  const faceMaterials = next.faceMaterials ?? old.faceMaterials;
+  return { ...next, ...(faceMaterials ? { faceMaterials } : {}), ...(uvs ? { uvs } : {}), ...(old.seams ? { seams: old.seams } : {}), ...(old.sharp ? { sharp: old.sharp } : {}), ...(weights ? { weights } : {}) };
 }

@@ -22,7 +22,8 @@ import { skinnedBy } from '../core/rig/skinning';
 import { own } from '../core/state';
 import type { Animation, Armature, DocState, PolyMesh, Transform, Vec3 } from '../core/types';
 import type { ObjectNode, LowpoNode } from './gltfNodes';
-import { bakeMesh, transformMatrix, type ExportItem, type SkinVertices } from './scene';
+import { pickFaces } from '../core/mesh/faceMaterials';
+import { bakeMesh, transformMatrix, withFixedNormals, type ExportItem, type SkinVertices } from './scene';
 
 type Json = Record<string, unknown>;
 type Mat = ArrayLike<number>;
@@ -167,6 +168,8 @@ export function planSkins(source: DocState, state: DocState, items: readonly Exp
     const toArmature = arm.clone().invert().multiply(object);
     let mesh = bakeMesh(evaluateObject(state, item.id).mesh, toArmature);
     if (toArmature.determinant() < 0 !== object.determinant() < 0) mesh = reversed(mesh);
+    // One material's part of the object: shaded like the whole.
+    if (item.faces) mesh = pickFaces(withFixedNormals(mesh, item.shading), item.faces);
     let jointOfBone = deforming.get(armatureId);
     if (!jointOfBone) {
       jointOfBone = new Map(armatureObject.armature.bones.filter((b) => b.deform !== false).map((b, i) => [b.id, i]));

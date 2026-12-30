@@ -1,7 +1,8 @@
 // What every exporter starts from: the visible objects with their evaluated meshes.
-import { Euler, MathUtils, Matrix4, Quaternion, Vector3 } from 'three';
+import { Euler, MathUtils, Matrix3, Matrix4, Quaternion, Vector3 } from 'three';
 import { defaultMaterial } from '../core/materials';
-import { shadingOf, type NormalShading } from '../core/mesh/normals';
+import { pickFaces, shownNormals, splitByMaterial, withFaceMaterials } from '../core/mesh/faceMaterials';
+import { needsCornerNormals, shadingOf, type NormalShading } from '../core/mesh/normals';
 import { newell, triangulate, triangulateFaceCorners } from '../core/mesh/polymesh';
 import { meshFaceIndex } from '../core/minecraft/cuboid';
 import { frameCount } from '../core/minecraft/paintRegions';
@@ -28,6 +29,8 @@ export interface ExportItem {
   groupId: string | null;
   /** glTF: the joints and weights of every vertex of `mesh`, for a mesh that a skeleton deforms (gltfSkin.ts). */
   skin?: SkinVertices;
+  /** Set on the items of an object with materials on single faces: the faces of the whole evaluated mesh that this item has. */
+  faces?: readonly number[];
 }
 
 /** Stands in for "no material": the editor's default clay look. */
@@ -59,9 +62,16 @@ function cuboidParts(state: DocState, cuboid: Cuboid, mesh: PolyMesh): Map<Textu
   return parts;
 }
 
+/** The mesh with its smooth normals fixed, so that a part of it is shaded like the whole. */
+export function withFixedNormals(mesh: PolyMesh, shading: NormalShading): PolyMesh {
+  const bare = withFaceMaterials(mesh, undefined);
+  return shading.smooth ? { ...bare, normals: shownNormals(bare, shading, needsCornerNormals(bare, shading)) } : bare;
+}
+
 /**
  * The visible objects (limited to `ids` if given) that have geometry, in outliner order. A cuboid element
- * comes as one item per texture, next to each other and with the same `id`.
+ * comes as one item per texture, an object with materials on single faces as one per material, next to each other
+ * and with the same `id`.
  */
 export function collectItems(state: DocState, ids?: readonly string[]): ExportItem[] {
   const only = ids ? new Set(ids) : null;
@@ -77,7 +87,14 @@ export function collectItems(state: DocState, ids?: readonly string[]): ExportIt
     if (mesh.faces.length === 0) continue;
     const item = { id, name: obj.name, transform: obj.transform, groupId: obj.groupId };
     if (!obj.cuboid) {
-      items.push({ ...item, shading: shadingOf(obj), mesh, material: (obj.materialId !== null && state.materials[obj.materialId]) || fallbackMaterial });
+      const shading = shadingOf(obj);
+      const material = (materialId: string | null) => (materialId !== null && state.materials[materialId]) || fallbackMaterial;
+      const pieces = splitByMaterial(mesh, obj.materialId);
+      if (pieces.length === 1) items.push({ ...item, shading, mesh: pieces[0].mesh, material: material(pieces[0].materialId) });
+      else {
+        const whole = withFixedNormals(mesh, shading);
+        for (const piece of pieces) items.push({ ...item, shading, mesh: pickFaces(whole, piece.faces!), material: material(piece.materialId), faces: piece.faces! });
+      }
       continue;
     }
     // Cuboid elements are always flat.
@@ -122,7 +139,9 @@ export function bakeMesh(mesh: PolyMesh, matrix: Matrix4): PolyMesh {
     positions[i + 1] = e[1] * x + e[5] * y + e[9] * z + e[13];
     positions[i + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
   }
-  if (matrix.determinant() >= 0) return { ...mesh, positions };
+  const mirrored = matrix.determinant() < 0;
+  if (mesh.normals) mesh = { ...mesh, normals: turnedNormals(mesh.normals, matrix, mirrored) };
+  if (!mirrored) return { ...mesh, positions };
   // Keep the first corner, reverse the rest.
   const faces = mesh.faces.map((face) => [face[0], ...face.slice(1).reverse()]);
   const uvs = mesh.uvs?.map((uv) => {
@@ -131,6 +150,22 @@ export function bakeMesh(mesh: PolyMesh, matrix: Matrix4): PolyMesh {
     return out;
   });
   return { ...mesh, positions, faces, ...(uvs ? { uvs } : {}) };
+}
+
+/** Fixed corner normals under `matrix`; the corners are turned round with the faces of a mirrored mesh. */
+function turnedNormals(normals: readonly (readonly number[])[], matrix: Matrix4, mirrored: boolean): number[][] {
+  const turn = new Matrix3().getNormalMatrix(matrix);
+  const n = new Vector3();
+  return normals.map((list) => {
+    const count = list.length / 3;
+    const out: number[] = [];
+    for (let c = 0; c < count; c++) {
+      const from = (mirrored && c > 0 ? count - c : c) * 3;
+      n.set(list[from], list[from + 1], list[from + 2]).applyMatrix3(turn).normalize();
+      out.push(n.x, n.y, n.z);
+    }
+    return out;
+  });
 }
 
 /** The item's mesh in world space. */

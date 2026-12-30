@@ -78,7 +78,7 @@ export function shadingKey(shading: NormalShading): string {
  * these fields existed produced.
  */
 export function needsCornerNormals(mesh: PolyMesh, shading: NormalShading): boolean {
-  return shading.smooth && (shading.autoSmooth !== undefined || shading.weightedNormals === true || (mesh.sharp?.length ?? 0) > 0);
+  return shading.smooth && (mesh.normals !== undefined || shading.autoSmooth !== undefined || shading.weightedNormals === true || (mesh.sharp?.length ?? 0) > 0);
 }
 
 /** Unit vertex normals, area weighted: the old smooth path (one normal per vertex, no sharp edges, no angle). */
@@ -128,6 +128,10 @@ const ANGLE_EPS = 1e-12;
  */
 export function cornerNormals(mesh: PolyMesh, shading: NormalShading): CornerNormals {
   const { faces, positions: p } = mesh;
+  if (mesh.normals) {
+    const fixed = Float64Array.from(mesh.normals.flat());
+    return { normals: fixed, corner: Int32Array.from({ length: fixed.length / 3 }, (_, i) => i) };
+  }
   const offset = new Int32Array(faces.length + 1);
   faces.forEach((f, i) => (offset[i + 1] = offset[i] + f.length));
   const total = offset[faces.length];

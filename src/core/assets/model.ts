@@ -5,7 +5,8 @@
 // on the GPU (the viewport caches geometry by mesh identity), and project files store only the reference
 // (core/fileFormat.ts). Reloading an asset swaps the mesh of every instance at once.
 import { carry, concatMeshes, copiedSources } from '../mesh/attributes';
-import { shadingFields, shadingKey, shadingOf, withoutShadingFields } from '../mesh/normals';
+import { meshMaterials, splitByMaterial } from '../mesh/faceMaterials';
+import { shadingFields,shadingKey, shadingOf, withoutShadingFields } from '../mesh/normals';
 import { transformMatrix } from '../modifiers/boolean';
 import { evaluateObject } from '../modifiers/evaluate';
 import { own } from '../state';
@@ -136,7 +137,10 @@ export function documentSources(state: DocState, ids?: readonly string[]): Asset
     if (!obj.visible || (wanted && !wanted.has(origin))) continue;
     const { mesh } = evaluateObject(flat, id);
     if (mesh.faces.length === 0) continue;
-    sources.push({ name: obj.name, mesh, transform: obj.transform, materialId: obj.materialId, smooth: obj.smooth, ...shadingFields(obj), sourceId: origin });
+    // An object with materials on single faces becomes one source per material: parts have one each.
+    for (const part of splitByMaterial(mesh, obj.materialId)) {
+      sources.push({ name: obj.name, mesh: part.mesh, transform: obj.transform, materialId: part.materialId, smooth: obj.smooth, ...shadingFields(obj), sourceId: origin });
+    }
   }
   return sources;
 }
@@ -182,7 +186,7 @@ export function partMaterial(part: AssetPart, overrides: Readonly<Record<string,
  */
 export function shownMaterials(state: DocState, obj: SceneObject): (string | null)[] {
   const asset = obj.asset ? own(state.assets ?? {}, obj.asset.id) : undefined;
-  return asset ? asset.parts.map((part) => partMaterial(part, obj.asset?.overrides)) : [obj.materialId];
+  return asset ? asset.parts.map((part) => partMaterial(part, obj.asset?.overrides)) : meshMaterials(obj.mesh, obj.materialId);
 }
 
 /** The ids of the materials an object actually uses (placed assets and instance sets: those of their parts). */

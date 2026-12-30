@@ -4,7 +4,7 @@ import type { ModelFacts } from './facts';
 import { baseName, folderOf, pathBelow, pathKey, withoutExtension } from './paths';
 
 /** Counts up when the entries say something else than before: older ones are made anew. */
-const VERSION = 1;
+const VERSION = 2;
 
 export interface IndexEntry extends Partial<ModelFacts> {
   path: string;

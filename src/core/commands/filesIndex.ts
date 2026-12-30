@@ -232,12 +232,12 @@ export const filesIndexCommands = [
     title: 'Ähnliche Modelle finden',
     description:
       'Find models of the same or a similar form in the index, whatever they are called. With file: the models most like it. Without: groups of duplicates (same faces to 1 mm) and pairs of similar models in the whole index or in files. ' +
-      'The form is compared by its proportions and by how far points of the surface are apart; size, position, turning about Y, colours and how the mesh is divided do not count. distance 0 is the same form; below 0.05 is nearly the same, above 0.15 mostly something else. sameSize only gives models of about the same size (within 10 %). ' +
+      'The form is compared by its proportions, how far points of the surface are apart, and where and how steep the surface is at each height; size, position, turning about Y, colours and how the mesh is divided do not count. It knows forms, not meanings: two chairs of different build can be far apart (files_search finds them by name). distance 0 is the same form, below 0.05 nearly the same, up to 0.12 the same kind of thing; from 0.17 on it is mostly chance. sameSize only gives models of about the same size (within 10 %). ' +
       'Returns { file, similar: [{ file, distance, duplicate?, scale, triangles, size, thumbnail? }] } or { duplicates: [[files]], similar: [{ files: [a, b], distance, scale }] }. Example: { "file": "C:/game/models/chair_03.lowpo", "files": ["C:/game/models"] }.',
     params: z.object({
       file: z.string().min(1).refine(isAbsolutePath, 'file must be an absolute path').optional(),
       files: freshFiles,
-      maxDistance: z.number().min(0).max(1).default(0.1),
+      maxDistance: z.number().min(0).max(1).default(0.12),
       sameSize: z.boolean().default(false),
       limit: z.number().int().min(1).max(500).default(30),
       index: indexParam,

@@ -75,8 +75,12 @@ export interface ShapeMeasure {
 const GRID = 1000;
 /** Moves round coordinates away from the border between two steps of the grid. */
 const OFFSET = 0.000317;
-const SAMPLES = 1024;
+const SAMPLES = 2048;
 const BINS = 24;
+/** Levels between the lowest and the highest point, rings around the upright axis, steps from level to upright. */
+const LEVELS = 8;
+const RINGS = 4;
+const TILTS = 3;
 /** Distances are taken between sample i and i + k for these k. */
 const STEPS = [1, 7, 31, 101, 257, 389, 503];
 
@@ -151,6 +155,8 @@ const round = (value: number, steps: number) => Math.round(value * steps) / step
 function describe(corners: readonly number[], areas: readonly number[], area: number): { shape: number[]; radius: number } {
   if (areas.length === 0) return { shape: [], radius: 0 };
   const points = new Float64Array(SAMPLES * 3);
+  /** How level the surface is there: 1 = a floor or a ceiling, 0 = a wall. */
+  const level = new Float64Array(SAMPLES);
   const middle = [0, 0, 0];
   let t = 0;
   for (let i = 0; i < SAMPLES; i++) {
@@ -160,6 +166,9 @@ function describe(corners: readonly number[], areas: readonly number[], area: nu
     let u = halton(i + 1, 2);
     let v = halton(i + 1, 3);
     if (u + v > 1) [u, v] = [1 - u, 1 - v];
+    const [ux, uy, uz, vx, vy, vz] = corners.slice(t * 9 + 3, t * 9 + 9);
+    const up = uz * vx - ux * vz;
+    level[i] = Math.abs(up) / Math.hypot(uy * vz - uz * vy, up, ux * vy - uy * vx);
     for (let r = 0; r < 3; r++) {
       const value = corners[t * 9 + r] + u * corners[t * 9 + 3 + r] + v * corners[t * 9 + 6 + r];
       points[i * 3 + r] = value;
@@ -190,17 +199,43 @@ function describe(corners: readonly number[], areas: readonly number[], area: nu
       pairs++;
     }
   }
-  return { shape: [...spread, ...counts.map((n) => n / pairs)].map((v) => round(v, 1e4)), radius: round(radius, 1e4) };
+  // Where the surface is, seen from the side, and how it lies there: a seat is level at half height, a cone never is.
+  let [lowest, highest] = [Infinity, -Infinity];
+  for (let i = 0; i < SAMPLES; i++) {
+    lowest = Math.min(lowest, points[i * 3 + 1]);
+    highest = Math.max(highest, points[i * 3 + 1]);
+  }
+  const rings = new Array<number>(LEVELS * RINGS).fill(0);
+  const tilts = new Array<number>(LEVELS * TILTS).fill(0);
+  for (let i = 0; i < SAMPLES; i++) {
+    const height = highest > lowest ? (points[i * 3 + 1] - lowest) / (highest - lowest) : 0;
+    const out = Math.hypot(points[i * 3] - middle[0], points[i * 3 + 2] - middle[2]) / radius;
+    for (const [y, share] of between(height, LEVELS)) {
+      for (const [r, part] of between(out / 1.6, RINGS)) rings[y * RINGS + r] += (share * part) / SAMPLES;
+      for (const [r, part] of between(level[i], TILTS)) tilts[y * TILTS + r] += (share * part) / SAMPLES;
+    }
+  }
+  return { shape: [...spread, ...counts.map((n) => n / pairs), ...rings, ...tilts].map((v) => round(v, 1e4)), radius: round(radius, 1e4) };
 }
 
-/** 0 = the same shape (size and turning about Y do not count), 1 = nothing in common. */
+/** A value from 0 to 1 shared out between the two steps next to it, so that a small change is a small difference. */
+function between(value: number, steps: number): [number, number][] {
+  const at = Math.min(1, value) * (steps - 1);
+  const below = Math.min(steps - 2, Math.floor(at));
+  return [
+    [below, below + 1 - at],
+    [below + 1, at - below],
+  ];
+}
+
+/** Where each group of features ends: proportions, distances, rings, tilts. */
+const GROUPS = [3, 3 + BINS, 3 + BINS + LEVELS * RINGS, 3 + BINS + LEVELS * RINGS + LEVELS * TILTS];
+
+/** 0 = the same shape (size and turning about Y do not count), 1 = nothing in common: the mean of what differs in each group. */
 export function shapeDistance(a: readonly number[], b: readonly number[]): number {
   if (a.length !== b.length || a.length === 0) return 1;
-  let spread = 0;
-  let histogram = 0;
-  for (let i = 0; i < a.length; i++) {
-    if (i < 3) spread += Math.abs(a[i] - b[i]);
-    else histogram += Math.abs(a[i] - b[i]);
-  }
-  return Math.min(1, spread / 2 + histogram / 2);
+  let sum = 0;
+  let i = 0;
+  for (const end of GROUPS) for (; i < end; i++) sum += Math.abs(a[i] - b[i]) / 2;
+  return Math.min(1, sum / GROUPS.length);
 }

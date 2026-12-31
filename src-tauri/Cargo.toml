@@ -49,7 +49,7 @@ tauri-plugin-single-instance = "2"
 # Saving: the access list of a file that is replaced, and removing a temporary file (`files/atomic.rs`).
 # The command line: consoles and job objects (`cli.rs`, `process_job.rs`).
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_JobObjects", "Win32_System_Threading"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_JobObjects", "Win32_System_Threading"] }
 # The version wry uses: noticing that the hidden page of the command line crashed (`cli.rs`).
 webview2-com = "0.39"
 

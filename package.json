@@ -18,7 +18,7 @@
     "@base-ui/react": "^1.10.0",
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-dialog": "^2.9.0",
-    "lucide-react": "^1.95.0",
+    "lucide-react": "^1.96.0",
     "manifold-3d": "^4.0.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -38,7 +38,7 @@
     "@vitejs/plugin-react": "^6.4.0",
     "tailwindcss": "^4.3.5",
     "typescript": "^7.1.2",
-    "vite": "^8.4.5",
+    "vite": "^8.4.6",
     "vitest": "^5.1.2"
   },
   "private": true
